@@ -14,7 +14,6 @@ $XONSH_SUBPROC_CMD_RAISE_ERROR = True
 $XONSH_SHOW_TRACEBACK = True
 
 import os
-import shutil
 import os.path
 from torizon_templates_utils.colors import print,BgColor,Color
 from torizon_templates_utils.errors import Error_Out,Error
@@ -29,6 +28,7 @@ _DEPLOY_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/deploy"
 if not os.path.isfile(_TEMPLATE):
     Error_Out(f"{_TEMPLATE} not found", Error.ENOENT)
 
-os.makedirs(_DEPLOY_PATH, exist_ok=True)
-shutil.copyfile(_TEMPLATE, f"{_DEPLOY_PATH}/kwdata.kwsparse.gz")
+# deploy/ is root's (Gaia Core's disk.sh makes it): copy as core does
+sudo -k mkdir -p @(_DEPLOY_PATH)
+sudo -k cp @(_TEMPLATE) @(f"{_DEPLOY_PATH}/kwdata.kwsparse.gz")
 print(f"{_DEPLOY_PATH}/kwdata.kwsparse.gz", color=Color.WHITE, bg_color=BgColor.GREEN)

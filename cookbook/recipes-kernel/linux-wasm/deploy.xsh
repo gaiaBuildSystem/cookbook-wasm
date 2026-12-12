@@ -12,7 +12,6 @@ $XONSH_SUBPROC_CMD_RAISE_ERROR = True
 $XONSH_SHOW_TRACEBACK = True
 
 import os
-import shutil
 import os.path
 from torizon_templates_utils.colors import print,BgColor,Color
 from torizon_templates_utils.errors import Error_Out,Error
@@ -24,7 +23,7 @@ _BUILD_PATH = os.environ.get('BUILD_PATH')
 _LINUX_BUILD = f"{_BUILD_PATH}/tmp/{_MACHINE}/linux-build"
 _DEPLOY_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/deploy"
 
-os.makedirs(_DEPLOY_PATH, exist_ok=True)
+sudo -k mkdir -p @(_DEPLOY_PATH)
 
 _artifacts = [
     (f"{_LINUX_BUILD}/up/vmlinux", "vmlinux.wasm"),
@@ -40,7 +39,8 @@ print("Deploying the Wasm kernel ...", color=Color.WHITE, bg_color=BgColor.GREEN
 for _src, _name in _artifacts:
     if not os.path.exists(_src):
         Error_Out(f"{_src} not found", Error.ENOENT)
-    shutil.copyfile(_src, f"{_DEPLOY_PATH}/{_name}")
+    # deploy/ is root's (Gaia Core's disk.sh makes it): copy as core does
+    sudo -k cp @(_src) @(f"{_DEPLOY_PATH}/{_name}")
     print(f"\t{_DEPLOY_PATH}/{_name}")
 
 print("Wasm kernel deployed", color=Color.WHITE, bg_color=BgColor.GREEN)
