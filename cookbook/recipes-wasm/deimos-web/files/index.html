@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- Copyright (c) 2026 MicroHobby -->
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{TITLE}}</title>
+    <link rel="stylesheet" href="web/xterm/xterm.css">
+    <link rel="stylesheet" href="deimos-web.css">
+</head>
+<body>
+    <header>
+        <span id="title">{{TITLE}}</span>
+        <span id="status">Loading ...</span>
+    </header>
+    <main>
+        <section id="screen">
+            <canvas id="display" tabindex="0" width="1024" height="768"></canvas>
+            <div id="display-note">Nothing on the display yet</div>
+        </section>
+        <section id="console">
+            <div id="terminal"></div>
+        </section>
+    </main>
+    <script src="web/xterm/xterm.js"></script>
+    <script src="web/xterm/addon-fit.js"></script>
+    <script type="module" src="deimos-web.js"></script>
+</body>
+</html>

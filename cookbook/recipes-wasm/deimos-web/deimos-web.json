@@ -1,0 +1,37 @@
+{
+    "name": "deimos-web",
+    "type": "application",
+    "priority": 0,
+    "support": [
+        "linux/arm64"
+    ],
+    "customData": {
+        "downloads": [
+            {
+                "name": "unkernel",
+                "url": "https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6/unkernel.tgz",
+                "sha256": "8171889657a74a951d824f1bc9ab8b0347b3f124aa313a3cf4f6acd64ec75a74"
+            },
+            {
+                "name": "xterm",
+                "url": "https://registry.npmjs.org/@xterm/xterm/-/xterm-5.5.0.tgz",
+                "sha256": "bd954fa721872170188cc5d7e83e88db3c83c9a18a4e8d24c2783d26491f59d2"
+            },
+            {
+                "name": "addon-fit",
+                "url": "https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.10.0.tgz",
+                "sha256": "917ac44972453d5eed52edc1e50260c76398ce48cf2290c2e60671102bba0b33"
+            }
+        ]
+    },
+    "hostDeps": [
+        "curl",
+        "tar"
+    ],
+    "fetchRecipes": [
+        "fetch.xsh"
+    ],
+    "afterBundleRecipes": [
+        "deploy.xsh"
+    ]
+}

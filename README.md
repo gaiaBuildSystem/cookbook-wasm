@@ -45,6 +45,7 @@ The outputs are in `build-DeimOS-Reference/tmp/wasm/deploy/`:
 | `DeimOS-Reference-wasm-0-4-0.erofs`      | DeimOS: the root file system, read-only erofs labelled `kwroot` |
 | `kwdata.kwsparse.gz`                     | the data disk template (empty ext4 labelled `kwdata`)          |
 | `vmlinux-smp.wasm`, `vmlinux32-smp.wasm` | the SMP kernel, with `UNKERNEL_SMP=true`                       |
+| `index.html`, `deimos-web.*`, `web/`, `serve.mjs` | the web page that boots DeimOS in a browser (below)   |
 | `DeimOS-Reference-wasm-0-4-0.img`        | the disk image Gaia builds the rootfs in; not used to boot     |
 
 Boot DeimOS with unkernel's CLI, from an unkernel checkout (Node 24.20 or
@@ -61,6 +62,30 @@ it). `--data disk.img --data-template $D/kwdata.kwsparse.gz` keeps the
 root's changes between boots on a data disk (made from the template when
 `disk.img` does not exist); without it they stay in memory. The SMP kernel:
 `--kernel $D/vmlinux32-smp.wasm --cpus N`.
+
+### In a browser
+
+The deploy folder is also a web page (the `deimos-web` recipe): serve it
+with a server that answers HTTP Range requests and open it in Chrome or
+Edge (JSPI):
+
+```sh
+cd /home/$USER/workdir/build-DeimOS-Reference/tmp/wasm/deploy
+node serve.mjs 8080          # Node 18 or later, no packages
+```
+
+then http://localhost:8080/. The page boots the same separate files as the
+CLI (`vmlinux32.wasm`, `initramfs.cpio.gz`, the `.erofs` image) with
+unkernel's browser SDK, and keeps the data disk in the browser's IndexedDB
+(`kwdisk:deimos-v1`), made from `kwdata.kwsparse.gz` on first use.
+The framebuffer (`/dev/fb0`) is the canvas at the top, the console (the
+login shell) the terminal at the bottom. The canvas stays black until a
+guest program draws on it (the kernel has no framebuffer console); click it
+to give the guest the keyboard and mouse (`/dev/input/*`). Parameters:
+`?display=WxH` the framebuffer's size (default 1024x768, `0` none),
+`?wisp=wss://...` a Wisp server for the network (none by default: a
+browser has no host sockets), `?data=0` no data disk, `?append=...`
+another command line, `?mem=MiB`.
 
 ## How it works
 
@@ -160,6 +185,19 @@ initramfs (`switch_root` would empty it).
 The header of `init.sh.template` lists what unkernel's kw layer needs from
 the init (`/kw/layer`, `/run/kw-lower`, `/run/kw-base`, the message files,
 the state under `/data/distros`); keep those when changing it.
+
+### Web page: `recipes-wasm/deimos-web`
+
+- `fetch.xsh` downloads, checked against their pinned SHA-256
+  (`customData.downloads`): unkernel's npm package of the release built
+  from the kernel's unkernel commit (its browser SDK; the kernel's host
+  imports are the SDK's, so bump it with `kwemu`'s ref), and xterm.js with
+  its fit add-on.
+- `deploy.xsh` (after the bundle step) puts in the deploy folder the page
+  (`files/`: `index.html`, `deimos-web.js`, `deimos-web.css`, `serve.mjs`),
+  `deimos-web.json` (the files it boots, the command line, the data disk's
+  name), the SDK's `web.mjs` and its chunks in `web/unkernel/`, and xterm.js
+  in `web/xterm/`.
 
 ### What changes from the other machines
 
