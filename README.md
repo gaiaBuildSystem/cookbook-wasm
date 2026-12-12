@@ -165,7 +165,8 @@ the state under `/data/distros`); keep those when changing it.
 
 - `distro-ref-wasm.json` leaves out the bootloaders (`recipes-bsp`), Gaia
   Core's `linux` (`linux-wasm` instead), `initramfs-php`, firmware, `systemd`, `fstab` (the overlay root is set up by the
-  initramfs), `resize-helper` and the splash screens.
+  initramfs), `resize-helper`, the splash screens and `neofetch` (fastfetch links its
+  name to itself, as on the other machines).
 - `recipes-common/userlogin` names the user `user`: unkernel's console and
   its SDK's `exec()` run as the account `user` (`kw.user=NAME` on the
   kernel command line picks another, the CLI's `--user`).

@@ -26,7 +26,8 @@
         "drm-splash",
         "microsoft",
         "powershell",
-        "docker"
+        "docker",
+        "neofetch"
     ],
     "$schema": "./schema/distro.json"
 }
