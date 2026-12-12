@@ -36,10 +36,10 @@ _path = os.path.dirname(os.path.abspath(__file__))
 _UNKERNEL_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/unkernel"
 _KW_BUILD = f"{_BUILD_PATH}/tmp/{_MACHINE}/unkernel-build"
 
-# for compose.yaml
-os.environ['UNKERNEL_PATH'] = _UNKERNEL_PATH
-os.environ['KW_BUILD'] = _KW_BUILD
-os.environ['PODMAN_USERNS'] = "keep-id"
+# for compose.yaml: $NAME, not os.environ, reaches the commands xonsh runs
+$UNKERNEL_PATH = _UNKERNEL_PATH
+$KW_BUILD = _KW_BUILD
+$PODMAN_USERNS = "keep-id"
 
 os.makedirs(_KW_BUILD, exist_ok=True)
 

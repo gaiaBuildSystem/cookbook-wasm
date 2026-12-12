@@ -47,7 +47,7 @@ _KWEMU_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/kwemu"
 _UNKERNEL_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/unkernel"
 _CONFIGS = f"{_LINUX_PATH}/arch/wasm/configs"
 
-os.environ['PODMAN_USERNS'] = "keep-id"
+$PODMAN_USERNS = "keep-id"
 
 
 def asset_path(file_path):
@@ -121,7 +121,7 @@ for _variant, _frags in _variants:
 
     _out = f"{_LINUX_BUILD}/{_variant}"
     os.makedirs(_out, exist_ok=True)
-    os.environ['KVARIANT'] = _variant
+    $KVARIANT = _variant
 
     print(f"Configuring the {_variant} kernel ...", color=Color.WHITE, bg_color=BgColor.GREEN)
     sudo -k -E podman-compose -f @(f"{_path}/compose.yaml") run --rm linux-make @(_frags)
