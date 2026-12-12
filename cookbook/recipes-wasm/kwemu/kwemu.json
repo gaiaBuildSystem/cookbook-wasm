@@ -1,0 +1,24 @@
+{
+    "name": "kwemu",
+    "type": "package",
+    "priority": 0,
+    "source": "https://github.com/pithings/unkernel.git",
+    "support": [
+        "linux/arm64"
+    ],
+    "ref": {
+        "linux/arm64": "60e46a0ea1a9971d8fed50cc9666614ad649a1ab"
+    },
+    "env": {
+        "UNKERNEL_SMP": "false"
+    },
+    "hostDeps": [
+        "git"
+    ],
+    "fetchRecipes": [
+        "fetch.xsh"
+    ],
+    "buildRecipes": [
+        "build.xsh"
+    ]
+}

@@ -1,0 +1,25 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Wasm Kernel Distro Manifest Schema",
+    "allOf": [
+        {
+            "$ref": "../../gaia/schema/distro.json"
+        }
+    ],
+    "properties": {
+        "machine": {
+            "description": "The machine type",
+            "type": "string",
+            "enum": [
+                "wasm"
+            ]
+        },
+        "arch": {
+            "description": "The architecture of the user space the Wasm kernel runs (unkernel emulates an aarch64 CPU for it)",
+            "type": "string",
+            "enum": [
+                "linux/arm64"
+            ]
+        }
+    }
+}

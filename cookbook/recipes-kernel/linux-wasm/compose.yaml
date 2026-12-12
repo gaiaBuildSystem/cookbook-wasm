@@ -1,0 +1,45 @@
+version: '3'
+services:
+  # make for the Wasm kernel with the bsp-builder image's unkernel
+  # toolchain (/opt/unkernel: the fake-llvm wrapper and the patched
+  # wasm-ld) and kwemu's library; the targets are the run's arguments.
+  # KVARIANT is up or smp: the build output and the kwemu library.
+  linux-make:
+    image: docker.io/pergamos/bsp-builder:latest
+    user: ${GUSER_ID}:${GGROUP_ID}
+    environment:
+      KBUILD_BUILD_USER: gaia
+      KBUILD_BUILD_HOST: gaia
+    volumes:
+      - ${BUILD_PATH}/tmp/${MACHINE}/linux:/source
+      - ${BUILD_PATH}/tmp/${MACHINE}/linux-build:/build
+      - ${BUILD_PATH}/tmp/${MACHINE}/kwemu:/kwemu
+    entrypoint:
+      - make
+      - -C
+      - /source
+      - O=/build/${KVARIANT}
+      - ARCH=wasm
+      - LLVM=/opt/unkernel/fake-llvm/
+      - REAL_LLVM=/opt/unkernel/toolchain/bin/
+      - CROSS_COMPILE=wasm64-unknown-unknown-
+      - HOSTCC=gcc
+      - KWEMU=/kwemu/${KVARIANT}/lib/libkwemu.a
+
+  # vmlinux32.wasm: vmlinux with its memory and table lowered to 32 bits,
+  # which runs on every engine (also those without memory64); -g keeps the
+  # function names
+  linux-lower:
+    image: docker.io/pergamos/bsp-builder:latest
+    user: ${GUSER_ID}:${GGROUP_ID}
+    volumes:
+      - ${BUILD_PATH}/tmp/${MACHINE}/linux-build:/build
+    entrypoint:
+      - wasm-opt
+      - /build/${KVARIANT}/vmlinux
+      - -g
+      - --memory64-lowering
+      - --table64-lowering
+      - -O2
+      - -o
+      - /build/${KVARIANT}/vmlinux32.wasm

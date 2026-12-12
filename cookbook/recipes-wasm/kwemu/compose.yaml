@@ -1,0 +1,16 @@
+version: '3'
+services:
+  # zig build in the unkernel checkout; the options (and --prefix) are
+  # the run's arguments. The machine's tmp folder is mounted at the same
+  # path as on the host.
+  kwemu-build:
+    image: docker.io/pergamos/bsp-builder:latest
+    user: ${GUSER_ID}:${GGROUP_ID}
+    working_dir: ${UNKERNEL_PATH}
+    environment:
+      ZIG_GLOBAL_CACHE_DIR: ${KWEMU_PATH}/zig-cache
+    volumes:
+      - ${BUILD_PATH}/tmp/${MACHINE}:${BUILD_PATH}/tmp/${MACHINE}
+    entrypoint:
+      - zig
+      - build

@@ -1,0 +1,27 @@
+{
+    "name": "linux-wasm",
+    "type": "kernel",
+    "priority": 0,
+    "source": "https://github.com/gaiaBuildSystem/linux.git",
+    "support": [
+        "linux/arm64"
+    ],
+    "ref": {
+        "linux/arm64": "ff6d16f3ced788d22b0cb78eb3f1dd221ba45492"
+    },
+    "buildDependencies": [
+        "kwemu"
+    ],
+    "hostDeps": [
+        "git"
+    ],
+    "fetchRecipes": [
+        "fetch.xsh"
+    ],
+    "buildRecipes": [
+        "build.xsh"
+    ],
+    "deployPureRecipes": [
+        "deploy.xsh"
+    ]
+}

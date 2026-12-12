@@ -1,0 +1,30 @@
+{
+    "name": "unkernel-guest",
+    "type": "config",
+    "priority": 0,
+    "support": [
+        "linux/arm64"
+    ],
+    "env": {
+        "UNKERNEL_DISTRO_NAME": "",
+        "UNKERNEL_EROFS_OPTS": "-zlz4hc -C131072"
+    },
+    "buildDependencies": [
+        "kwemu"
+    ],
+    "hostDeps": [
+        "erofs-utils"
+    ],
+    "buildRecipes": [
+        "build.xsh"
+    ],
+    "deployPureRecipes": [
+        "deploy-datadisk.xsh"
+    ],
+    "deployRecipes": [
+        "deploy.xsh"
+    ],
+    "bundleRecipes": [
+        "erofs.xsh"
+    ]
+}

@@ -1,0 +1,32 @@
+{
+    "name": "DeimOS-Reference",
+    "machine": "wasm",
+    "arch": "linux/arm64",
+    "version": {
+        "major": 0,
+        "minor": 4,
+        "patch": 0,
+        "build": 0
+    },
+    "maxImgSize": 3072,
+    "useInitramfs": true,
+    "searchForRecipesOn": [
+        "../gaia/cookbook",
+        "./cookbook"
+    ],
+    "excludeRecipes": [
+        "recipes-bsp",
+        "initramfs-php",
+        "recipes-kernel/linux/",
+        "linux-firmware",
+        "systemd",
+        "fstab",
+        "resize-helper",
+        "simple-splash",
+        "drm-splash",
+        "microsoft",
+        "powershell",
+        "docker"
+    ],
+    "$schema": "./schema/distro.json"
+}

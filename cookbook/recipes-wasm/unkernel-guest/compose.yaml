@@ -1,0 +1,17 @@
+version: '3'
+services:
+  # unkernel's guest steps in its checkout, the command as the run's
+  # arguments (guest/build.sh base, kernel/build.sh datadisk); neither
+  # builds or bundles a kernel. The machine's tmp folder is mounted at the
+  # same path as on the host.
+  unkernel-guest-build:
+    image: docker.io/pergamos/bsp-builder:latest
+    user: ${GUSER_ID}:${GGROUP_ID}
+    working_dir: ${UNKERNEL_PATH}
+    environment:
+      KW_BUILD: ${KW_BUILD}
+      # the base without unkernel's kernel test programs
+      KW_RELEASE: "1"
+      ZIG_GLOBAL_CACHE_DIR: ${KW_BUILD}/zig-cache
+    volumes:
+      - ${BUILD_PATH}/tmp/${MACHINE}:${BUILD_PATH}/tmp/${MACHINE}
