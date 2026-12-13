@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# The welcome line on the console (kw-welcome.service): the distro's
+# PRETTY_NAME and the machine, then what the initramfs has to say
+# (/run/kw-overlay.msg: safe mode, a discarded overlay) in yellow and its
+# notices (/run/kw-overlay.note: an image update) in gray. In place of the
+# kw layer's /usr/lib/kw/welcome, whose line names the platform.
+
+if [ -f /etc/os-release ]; then
+	echo "Welcome to $(. /etc/os-release; echo "${PRETTY_NAME:-$NAME}") ($(uname -m))"
+fi
+if [ -s /run/kw-overlay.msg ]; then
+	y= reset=
+	[ -t 1 ] && y='\033[33m' reset='\033[0m'
+	printf "$y%s$reset\n" "$(cat /run/kw-overlay.msg)"
+fi
+if [ -s /run/kw-overlay.note ]; then
+	g= reset=
+	[ -t 1 ] && g='\033[90m' reset='\033[0m'
+	printf "$g%s$reset\n" "$(cat /run/kw-overlay.note)"
+fi
+exit 0

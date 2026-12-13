@@ -15,6 +15,7 @@
 #                       (conf.d/90-kw.conf), and udev keeps the name eth0
 #   kw-tty.service      kwtty serve: the host's sessions and exec()
 #   kw-welcome.service  the welcome line and the initramfs's messages
+#                       (/usr/libexec/kw-welcome)
 #   kw-console.service  the console (hvc0) logged in as the user, through
 #                       agetty --autologin; serial-getty@hvc0 is masked
 #                       (it waits for dev-hvc0.device)
@@ -119,6 +120,8 @@ echo -n @(_console) | sudo -k tee @(f"{_R}/usr/lib/systemd/system/kw-console.ser
 sudo -k chmod 644 @(f"{_R}/usr/lib/systemd/system/kw-console.service")
 _units.append("kw-console.service")
 
+# the welcome line, without the platform's name in it (kw-welcome.service)
+sudo -k install -D -m 755 @(f"{_FILES}/libexec/kw-welcome") @(f"{_R}/usr/libexec/kw-welcome")
 sudo -k install -D -m 755 @(f"{_FILES}/system-shutdown/kw-data-stop") @(f"{_R}/usr/lib/systemd/system-shutdown/kw-data-stop")
 sudo -k install -D -m 644 @(f"{_FILES}/binfmt.d/kw-x86.conf") @(f"{_R}/usr/lib/binfmt.d/kw-x86.conf")
 sudo -k install -D -m 644 @(f"{_FILES}/NetworkManager/90-kw.conf") @(f"{_R}/etc/NetworkManager/conf.d/90-kw.conf")

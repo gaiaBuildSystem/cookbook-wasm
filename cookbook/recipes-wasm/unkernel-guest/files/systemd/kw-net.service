@@ -6,7 +6,7 @@
 # (/etc/NetworkManager/conf.d/90-kw.conf).
 
 [Unit]
-Description=unkernel network (DHCP on eth0)
+Description=Network (DHCP on eth0)
 ConditionPathExists=/usr/lib/kw/net
 After=kw-rc.service
 Wants=network.target

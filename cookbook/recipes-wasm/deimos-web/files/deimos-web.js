@@ -14,7 +14,7 @@
 // shell) is the terminal at the bottom.
 //
 // URL parameters:
-//   ?display=WxH      the display's size (default 1024x768); 0: none
+//   ?display=WxH      the display's size (default 1280x720); 0: none
 //   ?gpu=0            no virtio-gpu (/dev/dri/card0, 2D KMS; on by default
 //                     with a display: its picture replaces kwfb's while a
 //                     program has set a mode)
@@ -25,12 +25,21 @@
 //   ?data=0           no data disk: the root's changes stay in memory
 //   ?append=...       the kernel command line instead of deimos-web.json's
 //   ?mem=MiB          the guest's memory (default: the SDK's for this device)
+//   ?lazy=1           do not fetch the distro image before the boot: read it
+//                     in ranges as the guest needs them
 //
-// Needs JSPI (Chrome, Edge). The image is read with HTTP Range requests:
-// serve this folder with a server that has them (serve.mjs does).
+// Needs JSPI (Chrome, Edge). The distro image is fetched whole before the
+// first boot and kept in this browser (the Cache API, "deimos-distro-v1"),
+// which the next boots read it from; a new image on the server (another
+// ETag or size) replaces it. Where the Cache API is missing (plain http
+// other than localhost) or cannot keep it, each boot fetches it whole into
+// memory (the SDK's prefetch), and if that fails too, or with ?lazy=1,
+// the guest reads it with HTTP Range requests: serve this folder with a
+// server that has them (serve.mjs does).
 
 import {
-    checkSupport, createKernel, domButtonToLinux, domCodeToLinux, openDataDisk, wispBackend,
+    checkSupport, createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, openDataDisk, openDistroDisk,
+    resetDataDisk, wispBackend,
 } from "./web/unkernel/web.mjs";
 
 const status = document.getElementById("status");
@@ -64,7 +73,8 @@ function led (id) {
 const leds = { kernel: led("kernel"), net: led("net"), disk: led("disk"), display: led("display") };
 
 // The loading screen: one row per step (pending, active, done, error or
-// skip), a progress bar for the kernel's and the initramfs's downloads;
+// skip), a progress bar for each download (the distro image, the kernel,
+// the initramfs);
 // it fades out once the kernel prints on the console, and shows why when
 // the boot fails.
 const loader = (() => {
@@ -77,7 +87,7 @@ const loader = (() => {
             const r = row(id);
             if (!r || finished) return;
             // a step that starts ends the ones before it that are still open
-            // (not a download: the kernel's and the initramfs's can overlap)
+            // (not a download: downloads overlap the other steps)
             if (state === "active") {
                 for (const p of el.querySelectorAll("#loader-steps li")) {
                     if (p === r) break;
@@ -142,13 +152,18 @@ function displaySize () {
     const p = params.get("display");
     if (p === "0") return null;
     const m = /^(\d+)x(\d+)$/.exec(p ?? "");
-    return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 1024, height: 768 };
+    return m ? { width: Number(m[1]), height: Number(m[2]) } : { width: 1280, height: 720 };
 }
 
 const size = displaySize();
 if (!size) document.body.classList.add("no-display");
 
 const canvas = document.getElementById("display");
+// the configured size until a program sets a mode
+if (size) {
+    canvas.width = size.width;
+    canvas.height = size.height;
+}
 const note = document.getElementById("display-note");
 const ctx = canvas.getContext("2d");
 
@@ -156,23 +171,23 @@ const term = new Terminal({
     cursorBlink: true,
     cursorStyle: "bar",
     cursorWidth: 2,
-    fontFamily: '"JetBrains Mono", "Cascadia Mono", ui-monospace, Menlo, Consolas, monospace',
+    fontFamily: '"Cascadia Mono", "Cascadia Code", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace',
     fontSize: 13.5,
     lineHeight: 1.2,
     scrollback: 5000,
-    // see-through, over the panel's glass
+    // see-through, over the panel's black
     allowTransparency: true,
     theme: {
         background: "rgba(0, 0, 0, 0)",
         foreground: "#e7e8ea",
-        cursor: "#e7e8ea",
-        cursorAccent: "#0d0e11",
-        selectionBackground: "rgba(255, 255, 255, 0.18)",
+        cursor: "#f2f2f2",
+        cursorAccent: "#000000",
+        selectionBackground: "rgba(0, 146, 255, 0.35)",
         black: "#2a2d33", brightBlack: "#6b7079",
         red: "#ef8f86", brightRed: "#f5aca5",
         green: "#86d3a6", brightGreen: "#a8e2c0",
         yellow: "#e3c27d", brightYellow: "#ecd39f",
-        blue: "#86a8d8", brightBlue: "#a8c1e6",
+        blue: "#4fa8ff", brightBlue: "#8cc8ff",
         magenta: "#c39bd3", brightMagenta: "#d4b6e0",
         cyan: "#7fc4c4", brightCyan: "#a3d6d6",
         white: "#d5d7db", brightWhite: "#ffffff",
@@ -184,6 +199,162 @@ term.open(document.getElementById("terminal"));
 fit.fit();
 term.focus();
 
+// The terminal fits its card whenever the card's size changes (the
+// window, the layout, its tab shown), and the guest's console follows.
+function refit () {
+    if (!document.getElementById("terminal").offsetParent) return;   // its tab is hidden
+    fit.fit();
+    fb.vm?.resize(term.cols, term.rows);
+}
+new ResizeObserver(refit).observe(document.querySelector(".term-body"));
+
+// The layout, chosen in the menu (kept in localStorage): "rows", the
+// display above the console; "columns", side by side; "tabs", one card at
+// a time (the console's first); "auto", rows while the display has room
+// for the framebuffer at least TAB_WIDTH pixels wide (its full size if it
+// is narrower, its aspect kept), else tabs, checked when the window or the
+// framebuffer's size changes. A first visit gets "columns", the console
+// DEFAULT_SHARE of the width: the boot's messages and the splash both in
+// view.
+const TAB_WIDTH = 1024;
+const LAYOUT_KEY = "deimos-layout";
+const LAYOUTS = ["auto", "tabs", "columns", "rows"];
+const DEFAULT_LAYOUT = "columns";
+const DEFAULT_SHARE = { columns: 0.8 };
+const tabs = (() => {
+    const body = document.body;
+    const room = document.querySelector(".screen-body");
+    const list = document.getElementById("tabs");
+    const buttons = [...list.querySelectorAll("[role=tab]")];
+    let layout = localStorage.getItem(LAYOUT_KEY);
+    if (!LAYOUTS.includes(layout)) layout = DEFAULT_LAYOUT;
+    const api = {
+        get layout () { return layout; },
+        set layout (v) {
+            layout = LAYOUTS.includes(v) ? v : DEFAULT_LAYOUT;
+            localStorage.setItem(LAYOUT_KEY, layout);
+            api.check();
+        },
+        show (id, focus = false) {
+            body.dataset.tab = id;
+            for (const b of buttons) {
+                const on = b.dataset.tab === id;
+                b.setAttribute("aria-selected", String(on));
+                b.tabIndex = on ? 0 : -1;
+            }
+            if (focus) (id === "console" ? term : canvas).focus();
+        },
+        // the display's room in the two cards' layout at its own sizes (not
+        // the divider's: dragging must not end in tabs, where there is no
+        // divider to drag back), measured with it on and put back before
+        // anything is painted
+        check () {
+            if (!size) return;
+            body.classList.toggle("columns", layout === "columns");
+            body.classList.toggle("tabs", layout === "tabs");
+            split?.apply();
+            if (layout !== "auto") return;
+            const set = body.classList.contains("split-set");
+            body.classList.remove("tabs", "split-set");
+            const cs = getComputedStyle(room);
+            const w = room.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+            const h = room.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+            body.classList.toggle("split-set", set);
+            const scale = Math.min(1, TAB_WIDTH / canvas.width);
+            body.classList.toggle("tabs", w < canvas.width * scale || h < canvas.height * scale);
+        },
+    };
+    for (const b of buttons) b.addEventListener("click", () => api.show(b.dataset.tab, true));
+    list.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        const i = buttons.indexOf(document.activeElement);
+        const next = buttons[(i + (e.key === "ArrowRight" ? 1 : buttons.length - 1)) % buttons.length];
+        api.show(next.dataset.tab);
+        next.focus();
+        e.preventDefault();
+    });
+    api.show("console");
+    new ResizeObserver(() => api.check()).observe(document.querySelector("main"));
+    return api;
+})();
+
+// The divider between the two cards in a split: dragged (or moved with the
+// arrow keys), it sets the console's share of the page, kept for each
+// orientation in localStorage; a double click goes back to the default
+// (DEFAULT_SHARE, else the layout's own sizes).
+const split = (() => {
+    const body = document.body;
+    const main = document.querySelector("main");
+    const bar = document.getElementById("splitter");
+    const KEY = (o) => `deimos-split-${o}`;
+    const MIN = 0.12, MAX = 0.88;
+    // "columns": side by side, the share of the width; else of the height
+    const orientation = () => (body.classList.contains("columns") ? "columns" : "rows");
+    const saved = (o) => {
+        const v = Number(localStorage.getItem(KEY(o)) ?? NaN);
+        return v >= MIN && v <= MAX ? v : DEFAULT_SHARE[o] ?? null;
+    };
+    const apply = () => {
+        const o = orientation();
+        const v = saved(o);
+        body.classList.toggle("split-set", v !== null);
+        if (v !== null) body.style.setProperty("--serial-share", `${(v * 100).toFixed(2)}%`);
+        bar.setAttribute("aria-orientation", o === "columns" ? "vertical" : "horizontal");
+        bar.setAttribute("aria-valuenow", String(Math.round((v ?? share()) * 100)));
+    };
+    // main's content box along the split, and the console's share of it now
+    const extent = () => {
+        const cs = getComputedStyle(main);
+        return orientation() === "columns"
+            ? { from: main.getBoundingClientRect().left + parseFloat(cs.paddingLeft), size: main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }
+            : { from: main.getBoundingClientRect().top + parseFloat(cs.paddingTop), size: main.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
+    };
+    const share = () => {
+        const r = document.getElementById("console").getBoundingClientRect();
+        return (orientation() === "columns" ? r.width : r.height) / Math.max(1, extent().size);
+    };
+    const set = (v) => {
+        localStorage.setItem(KEY(orientation()), String(Math.min(MAX, Math.max(MIN, v))));
+        apply();
+    };
+    bar.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        bar.setPointerCapture(e.pointerId);
+        body.classList.add("dragging");
+        const { from, size } = extent();
+        const half = (orientation() === "columns" ? bar.offsetWidth : bar.offsetHeight) / 2;
+        const move = (ev) => {
+            const at = (orientation() === "columns" ? ev.clientX : ev.clientY) - from;
+            set((size - at - half) / size);
+        };
+        const up = () => {
+            body.classList.remove("dragging");
+            bar.removeEventListener("pointermove", move);
+            bar.removeEventListener("pointerup", up);
+            bar.removeEventListener("pointercancel", up);
+            tabs.check();
+        };
+        bar.addEventListener("pointermove", move);
+        bar.addEventListener("pointerup", up);
+        bar.addEventListener("pointercancel", up);
+    });
+    bar.addEventListener("dblclick", () => {
+        localStorage.removeItem(KEY(orientation()));
+        apply();
+        tabs.check();
+    });
+    bar.addEventListener("keydown", (e) => {
+        const o = orientation();
+        const grow = o === "columns" ? "ArrowLeft" : "ArrowUp";
+        const shrink = o === "columns" ? "ArrowRight" : "ArrowDown";
+        if (e.key !== grow && e.key !== shrink) return;
+        e.preventDefault();
+        set((saved(o) ?? share()) + (e.key === grow ? 0.02 : -0.02));
+    });
+    return { apply };
+})();
+
 // draw the guest's latest frame on each animation frame
 function showFrames (vm) {
     let buf;
@@ -194,6 +365,7 @@ function showFrames (vm) {
             if (canvas.width !== f.width || canvas.height !== f.height) {
                 canvas.width = f.width;
                 canvas.height = f.height;
+                tabs.check();
             }
             ctx.putImageData(new ImageData(f.data, f.width, f.height), 0, 0);
         }
@@ -241,6 +413,7 @@ function onDisplayChange (mode) {
         if (canvas.width !== width || canvas.height !== height) {
             canvas.width = width;
             canvas.height = height;
+            tabs.check();
         }
         ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
         note.hidden = true;
@@ -329,6 +502,259 @@ function forwardInput (vm) {
     canvas.addEventListener("blur", () => ev.releaseAll());
 }
 
+// The distro image as createKernel's `distro`: the copy kept in this
+// browser (downloaded first if it has none, or an older one), else the
+// SDK's disk over HTTP, fetched whole into memory before the boot; with
+// ?lazy=1, that disk without the fetch.
+async function prepareDistro (url, head) {
+    if (params.get("lazy") === "1") {
+        loader.step("distro", "skip", "on demand");
+        return openDistroDisk(url, { prefetch: false, log: (m) => console.log(m) });
+    }
+    loader.step("distro", "active");
+    try {
+        const kept = await keptDistro(url, head);
+        if (kept) return kept;
+    } catch (e) {
+        console.warn(`the root file system cannot be kept in this browser (${e?.message ?? e}): fetching it into memory`);
+    }
+    const disk = await openDistroDisk(url, { prefetch: Number.MAX_SAFE_INTEGER, log: (m) => console.log(m) });
+    await fetched(disk);
+    return disk;
+}
+
+// The distro image kept in the Cache API, one at a time, under its URL,
+// marked with the server's ETag (else Last-Modified) and size: a disk
+// that reads it from there, after downloading it if the one kept is
+// another (or none). Null without the Cache API or a way to tell images
+// apart.
+const DISTRO_CACHE = "deimos-distro-v1";
+async function keptDistro (url, head) {
+    if (typeof caches === "undefined" || !head?.ok) return null;
+    const size = Number(head.headers.get("content-length"));
+    const tag = head.headers.get("etag") ?? head.headers.get("last-modified");
+    if (!size || !tag) return null;
+    const mark = `${tag} ${size}`;
+    // kept even when the browser is short of space, where it allows that
+    navigator.storage?.persist?.().catch(() => {});
+    const cache = await caches.open(DISTRO_CACHE);
+    let res = await cache.match(url);
+    let detail = "saved";
+    if (res?.headers.get("x-deimos-image") !== mark) {
+        // another image, or none: drop what is kept, then download it whole
+        for (const k of await cache.keys()) await cache.delete(k);
+        say("Downloading the root file system ...");
+        const r = await fetch(url, { cache: "no-store" });
+        if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+        const got = r.headers.get("etag") ?? r.headers.get("last-modified");
+        if (got !== tag) throw new Error("the image changed during the download");
+        let loaded = 0;
+        const counted = r.body.pipeThrough(new TransformStream({
+            transform (chunk, out) {
+                loaded += chunk.length;
+                loader.bar("distro", loaded, size);
+                out.enqueue(chunk);
+            },
+        }));
+        try {
+            await cache.put(url, new Response(counted, {
+                headers: { "content-type": "application/octet-stream", "x-deimos-image": mark },
+            }));
+        } catch (e) {
+            await cache.delete(url).catch(() => {});
+            throw e;
+        }
+        res = await cache.match(url);
+        detail = `${bytes(size)}, saved`;
+    }
+    const blob = await res?.blob();
+    if (blob?.size !== size) {
+        await cache.delete(url);
+        throw new Error("the copy kept is incomplete");
+    }
+    loader.step("distro", "done", detail);
+    return blobDisk(blob);
+}
+
+// A read-only disk over a Blob (the kept image, which the browser reads
+// from its storage): read in 1 MiB pieces, the last 64 kept in memory.
+function blobDisk (blob) {
+    const PIECE = 1 << 20, KEEP = 64;
+    const pieces = new Map();   // index -> Promise<Uint8Array>, least recently used first
+    const piece = (i) => {
+        let p = pieces.get(i);
+        if (p) {
+            pieces.delete(i);
+        } else {
+            p = blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer().then((b) => new Uint8Array(b));
+            p.catch(() => pieces.delete(i));
+            if (pieces.size >= KEEP) pieces.delete(pieces.keys().next().value);
+        }
+        pieces.set(i, p);
+        return p;
+    };
+    return {
+        size: Math.floor(blob.size / 512) * 512,
+        readOnly: true,
+        async read (off, views) {
+            let pos = off;
+            for (const v of views) {
+                for (let o = 0; o < v.length;) {
+                    const i = Math.floor(pos / PIECE), at = pos - i * PIECE;
+                    const data = await piece(i);
+                    const k = Math.min(v.length - o, data.length - at);
+                    if (k <= 0) throw new Error("read past the end of the image");
+                    v.set(data.subarray(at, at + k), o);
+                    o += k;
+                    pos += k;
+                }
+            }
+        },
+        write () {
+            throw new Error("the distro image is read-only");
+        },
+    };
+}
+
+// Until the distro image's prefetch is over, its progress on the loading
+// screen. A failed one leaves the image to be read in ranges.
+async function fetched (distro) {
+    say("Downloading the root file system ...");
+    for (;;) {
+        const s = distro.stats;
+        if (!s || s.prefetchState === "none") {
+            loader.step("distro", "done", "on demand");
+            return;
+        }
+        if (s.prefetchState === "done") {
+            loader.step("distro", "done", bytes(s.prefetchBytes));
+            return;
+        }
+        if (s.prefetchState === "failed") {
+            console.warn("the distro image's download failed: reading it in ranges");
+            loader.step("distro", "done", "on demand");
+            return;
+        }
+        loader.bar("distro", s.prefetchBytes, s.prefetch || distro.size);
+        await new Promise((r) => setTimeout(r, 100));
+    }
+}
+
+// ---- the storage menu: clean the base disk or the data disk ----
+//
+// Each runs at the start of the next load (cleanPending), before anything
+// opens the disks: the item marks it in sessionStorage, then reloads.
+// "base": the kept root file system (the Cache API), downloaded again;
+// the data disk is synced first, so the user's changes stay. "storage":
+// the data disk (IndexedDB kwdisk:<name>-v1), made again from its
+// template: the user's changes, the root's overlay among them, are gone.
+
+const CLEAN_KEY = "deimos-clean";
+let config = null;
+
+async function cleanPending (name) {
+    const what = sessionStorage.getItem(CLEAN_KEY);
+    if (!what) return;
+    sessionStorage.removeItem(CLEAN_KEY);
+    if (what === "base" && typeof caches !== "undefined") {
+        say("Deleting the saved root file system ...");
+        await caches.delete(DISTRO_CACHE);
+    } else if (what === "storage") {
+        say("Deleting the data disk ...");
+        await resetDataDisk({ name });
+    }
+}
+
+const CLEAN = {
+    base: {
+        title: "Clean base disk?",
+        text: "The root file system saved in this browser is deleted, and the page reloads and downloads it again. Your changes on the data disk are kept.",
+        ok: "Delete and download",
+    },
+    storage: {
+        title: "Clean storage?",
+        text: "The data disk is deleted: everything you changed in the system (files, installed packages, settings) is lost, and it starts again from new. The page reloads.",
+        ok: "Delete my changes",
+    },
+};
+
+(() => {
+    const button = document.getElementById("menu-button");
+    const menu = document.getElementById("menu");
+    const dialog = document.getElementById("confirm");
+    const open = (on) => {
+        menu.hidden = !on;
+        button.setAttribute("aria-expanded", String(on));
+        if (on) {
+            sizes();
+            (menu.querySelector("[role=menuitemradio][aria-checked=true]") ??
+                menu.querySelector("[role^=menuitem]")).focus();
+        }
+    };
+    button.addEventListener("click", () => open(menu.hidden));
+    document.addEventListener("pointerdown", (e) => {
+        if (!menu.hidden && !e.target.closest(".menu")) open(false);
+    });
+    menu.addEventListener("keydown", (e) => {
+        const items = [...menu.querySelectorAll("[role^=menuitem]")].filter((b) => b.offsetParent);
+        const i = items.indexOf(document.activeElement);
+        if (e.key === "Escape") { open(false); button.focus(); }
+        else if (e.key === "ArrowDown") items[(i + 1) % items.length].focus();
+        else if (e.key === "ArrowUp") items[(i + items.length - 1) % items.length].focus();
+        else return;
+        e.preventDefault();
+    });
+    // the layout: the one in use checked
+    const radios = [...menu.querySelectorAll("[data-layout]")];
+    const checked = () => {
+        for (const r of radios) r.setAttribute("aria-checked", String(r.dataset.layout === tabs.layout));
+    };
+    checked();
+    if (!size) menu.querySelector(".menu-layout").hidden = true;   // no display: the console only
+    for (const r of radios) {
+        r.addEventListener("click", () => {
+            tabs.layout = r.dataset.layout;
+            checked();
+            open(false);
+            button.focus();
+        });
+    }
+    for (const item of menu.querySelectorAll("[data-clean]")) {
+        item.addEventListener("click", async () => {
+            const what = item.dataset.clean;
+            open(false);
+            const c = CLEAN[what];
+            dialog.querySelector("h2").textContent = c.title;
+            dialog.querySelector("p").textContent = c.text;
+            dialog.querySelector(".primary").textContent = c.ok;
+            dialog.returnValue = "";
+            dialog.showModal();
+            dialog.querySelector("[value=cancel]").focus();
+            await new Promise((r) => dialog.addEventListener("close", r, { once: true }));
+            if (dialog.returnValue !== "ok") return;
+            if (what === "base" && fb.vm) {
+                say("Saving the data disk ...");
+                await fb.vm.sync?.({ timeout: 5000 }).catch(() => {});
+            }
+            sessionStorage.setItem(CLEAN_KEY, what);
+            location.reload();
+        });
+    }
+    // what each one holds, for the menu
+    async function sizes () {
+        const show = (k, n) => { menu.querySelector(`[data-size=${k}]`).textContent = n ? bytes(n) : ""; };
+        try {
+            const res = typeof caches !== "undefined" &&
+                await (await caches.open(DISTRO_CACHE)).match(here(config?.distro ?? "").href);
+            show("base", res ? Number((await res.blob()).size) : 0);
+        } catch { show("base", 0); }
+        try {
+            const info = config && await dataDiskInfo({ name: config.name });
+            show("storage", info?.exists ? info.bytes : 0);
+        } catch { show("storage", 0); }
+    }
+})();
+
 // Whether the Wisp server answers: a connection of our own that waits for
 // the server's first packet (CONTINUE on stream 0), then closes. The
 // guest's own connection is made on its first use (wispBackend's log says
@@ -397,12 +823,18 @@ async function boot () {
         return;
     }
     const cfg = await cfgRes.json();
+    config = cfg;
+
+    // a clean-up asked for in the menu, before anything opens the disks
+    await cleanPending(cfg.name);
 
     // every file it boots must be there (and the image readable in ranges)
     say("Checking the files ...");
     const missing = [];
+    const heads = {};
     for (const k of ["kernel", "initrd", "distro", "datadisk"]) {
-        const r = await fetch(here(cfg[k]), { method: "HEAD" }).catch(() => null);
+        const r = await fetch(here(cfg[k]), { method: "HEAD", cache: "no-store" }).catch(() => null);
+        heads[k] = r;
         if (!r?.ok) missing.push(`${cfg[k]} (${r ? `HTTP ${r.status}` : "no response"})`);
         else if (k === "distro" && r.headers.get("accept-ranges") !== "bytes") {
             missing.push(`${cfg[k]} (the server does not answer Range requests)`);
@@ -415,6 +847,10 @@ async function boot () {
         return;
     }
     loader.step("files", "done", "ok");
+
+    // the distro image, while the data disk opens; the boot waits for it
+    const distroReady = prepareDistro(here(cfg.distro).href, heads.distro);
+    distroReady.catch(() => {});   // reported where it is awaited
 
     // the data disk: IndexedDB "kwdisk:<name>-v1", its own, not unkernel's page's
     const info = { disk: "", net: "" };
@@ -447,6 +883,8 @@ async function boot () {
         leds.disk.set("wait", "memory", info.disk);
         loader.step("disk", "skip", "off");
     }
+
+    const distro = await distroReady;
 
     // the network: a Wisp server, by default this page's own (serve.mjs)
     const wispParam = params.get("wisp");
@@ -485,7 +923,7 @@ async function boot () {
         kernel: here(cfg.kernel),
         initrd: here(cfg.initrd),
         cmdline: params.get("append") ?? cfg.cmdline,
-        distro: here(cfg.distro).href,
+        distro,
         disks,
         net: wisp ? wispBackend(wisp, { log: netLog }) : undefined,
         memoryMiB: mem,
@@ -522,16 +960,13 @@ async function boot () {
     // a kernel that is quiet on the console still gets the page
     setTimeout(() => loader.done(), 5000);
     term.onData((d) => vm.write(d));
-    addEventListener("resize", () => {
-        fit.fit();
-        vm.resize(term.cols, term.rows);
-    });
     if (size) {
         showFrames(vm);
         forwardInput(vm);
     }
     // flush the data disk when the page goes away
-    addEventListener("pagehide", () => { vm.sync?.(); });
+    // (not when the data disk is deleted on the way out: nothing to keep)
+    addEventListener("pagehide", () => { if (sessionStorage.getItem(CLEAN_KEY) !== "storage") vm.sync?.(); });
 
     const r = await vm.exited;
     leds.kernel.set(r.code === 0 ? "off" : "error", "stopped", `${r.reason} (${r.code})`);

@@ -6,7 +6,7 @@
 # seen hvc0.
 
 [Unit]
-Description=unkernel console login on hvc0
+Description=Console login on hvc0
 ConditionPathExists=/dev/hvc0
 After=systemd-user-sessions.service kw-welcome.service
 Before=getty.target

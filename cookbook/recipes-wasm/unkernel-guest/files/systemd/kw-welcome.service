@@ -5,15 +5,15 @@
 # the console, before the login.
 
 [Unit]
-Description=unkernel welcome
-ConditionPathExists=/usr/lib/kw/welcome
+Description=Welcome message
+ConditionPathExists=/usr/libexec/kw-welcome
 After=kw-rc.service
 Before=kw-console.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/lib/kw/welcome
+ExecStart=/usr/libexec/kw-welcome
 StandardOutput=journal+console
 
 [Install]

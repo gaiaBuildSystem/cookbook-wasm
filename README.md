@@ -89,9 +89,22 @@ open): the absolute pointer where a program opened it (X, libinput), else
 the relative mouse; a finger is a touchscreen on the first and a touchpad
 (drag to move, tap to click) on the second. No on-screen keyboard.
 
+On a first visit the two cards are side by side, Serial (the console)
+taking 80% of the width: the boot's messages and the splash on the
+display are both in view. The menu changes that (below).
+
 While it loads, a loading screen with Gaia's logo lists the steps: the
-file check, the data disk, the kernel's and the initramfs's downloads
-(with progress bars), compiling the kernel, and its start. It fades out
+file check, the root file system's download, the data disk, the kernel's
+and the initramfs's downloads (with progress bars), booting the kernel,
+and its start. The root file system (the `.erofs` image) is downloaded
+whole before the first boot and kept in the browser (the Cache API,
+`deimos-distro-v1`, next to the data disk's IndexedDB), so the next boots
+read it from there with no download, and the guest never waits on the
+network for its files. A new image on the server (another ETag or size)
+replaces the one kept on the next load. Where the Cache API is missing
+(plain http other than `localhost`) or cannot keep it, each boot
+downloads the image into memory instead; if that fails too, or with
+`?lazy=1`, the guest reads it in ranges as it needs them. It fades out
 when the kernel first prints on the console, and on a failure it stays,
 with the failed step in red and the reason below it.
 
@@ -107,18 +120,54 @@ The header's lights show the state of each part; hover one for details:
 A gray light is off: no network (`?wisp=0`), no display, or nothing
 drawing.
 
+The menu at the right of the header (`⋯`) chooses the layout, kept in the
+browser for the next loads:
+
+- **Automatic**: the display above the console, as large as the window
+  allows (the console keeps at least about 9 lines), up to its full size;
+  where that would show it less than 1024 pixels wide (its full size if
+  it is narrower), tabs instead. Checked again when the window or the
+  framebuffer's mode changes.
+- **Tabs**: Display and Serial one at a time over the whole page (Serial
+  first).
+- **Split horizontal** (the first visit's): Display and Serial side by
+  side, centred.
+- **Split vertical**: Display above Serial, centred, never tabs.
+
+In a split, the gap between the two cards is a divider: drag it (or focus
+it and use the arrow keys) to share the space between Display and Serial,
+and double-click it to go back to the default (Serial 80% of the width
+side by side, the layout's own sizes otherwise). The share is
+kept in the browser, one for each orientation; in **Automatic** it does
+not decide between split and tabs, the layout's own sizes do.
+
+It also cleans what the page keeps in the browser, each after a
+confirmation, then reloads:
+
+- **Clean base disk** deletes the saved root file system (the Cache API
+  copy), which the reload downloads again. The data disk is synced first,
+  so the user's changes stay.
+- **Clean storage** deletes the data disk (`kwdisk:deimos-v1`), which the
+  reload makes again from its template: every change the user made (the
+  root's overlay, home, installed packages) is gone.
+
+Each runs at the start of the reload, before anything opens the disks.
+Close other tabs of the page first: one still running keeps using the
+disk it had open.
+
 A browser has no sockets, so the guest's network is a Wisp server
 (unkernel's `wispBackend`): `serve.mjs` is one, at `/wisp/`, and opens the
 guest's TCP connections and UDP flows from the machine it runs on. It is a
 proxy for whoever reaches it, so it answers this machine only; `--lan`
 answers others too. No ICMP (no `ping`), and names resolve on the server.
 
-Parameters: `?display=WxH` the display's size (default 1024x768, `0`
+Parameters: `?display=WxH` the display's size (default 1280x720, `0`
 none), `?gpu=0` no virtio-gpu (`/dev/dri/card0`, 2D KMS, on by default with
 a display; its picture replaces the framebuffer's while a program has set a
 mode), `?gl=1` its 3D side (guest OpenGL through virgl on the browser's
 WebGL2), `?wisp=URL` another Wisp server (`0`: no network), `?data=0` no data
-disk, `?append=...` another command line, `?mem=MiB`.
+disk, `?append=...` another command line, `?mem=MiB`, `?lazy=1` the
+root file system read in ranges instead of fetched before the boot.
 
 ## How it works
 
@@ -183,7 +232,8 @@ the tree's `kw_defconfig` when bumping the kernel.
   - `kw-tty.service`: `kwtty serve`, the host's sessions and the SDK's
     `exec()`.
   - `kw-welcome.service`: the welcome line, with the initramfs's
-    safe-mode and update messages.
+    safe-mode and update messages (`/usr/libexec/kw-welcome`, this
+    recipe's, in place of the kw layer's, whose line names unkernel).
   - `kw-console.service`: the console (`hvc0`) logged in as the user
     through `agetty --autologin`, which gives a logind session.
     `serial-getty@hvc0` is masked: it waits for `dev-hvc0.device`.

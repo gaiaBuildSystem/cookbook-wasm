@@ -1,160 +1,364 @@
 /* Copyright (c) 2026 MicroHobby */
 /* SPDX-License-Identifier: MIT */
 
-/* The framebuffer at the top centre, the console at the bottom centre, the
-   status in the header; frosted glass over a quiet background. */
+/* A top bar with the status, the framebuffer at the top centre and the
+   console at the bottom centre, after PhobOS's site (phobos.dev.br): a
+   navy-to-blue gradient behind, glass for the bars (the top bar, each
+   card's title bar, the menu), the console black inside and the display
+   the gradient around its black canvas, blue badges and tags; square
+   corners everywhere but the logos. */
 
 :root {
-    --bg: #0d0e11;
-    --glass: rgba(255, 255, 255, 0.045);
-    --glass-strong: rgba(22, 24, 29, 0.62);
-    --line: rgba(255, 255, 255, 0.08);
-    --line-strong: rgba(255, 255, 255, 0.14);
-    --text: #e7e8ea;
-    --dim: rgba(231, 232, 234, 0.52);
-    --faint: rgba(231, 232, 234, 0.3);
-    --ok: #86d3a6;
-    --wait: #e3c27d;
-    --error: #ef8f86;
-    --blur: blur(22px) saturate(140%);
-    --radius: 14px;
-    --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    --mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, Menlo, Consolas, monospace;
+    --blue: #005ab8;
+    --blue-bright: #0092ff;
+    --blue-soft: #8cc8ff;
+    --muted: #4d7094;
+    /* glass: gray, see-through, blurred; no tint of its own */
+    --glass: rgba(255, 255, 255, 0.06);
+    --blur: blur(18px);
+    --stroke: rgba(255, 255, 255, 0.08);
+    --stroke-strong: rgba(255, 255, 255, 0.14);
+    --text: #ffffff;
+    --text-2: rgba(255, 255, 255, 0.72);
+    --text-3: rgba(214, 237, 255, 0.5);
+    --ok: #4cd08a;
+    --wait: #ffc107;
+    --error: #ff8a8f;
+    --radius: 0;
+    --sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --mono: "Cascadia Code", "Cascadia Mono", "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 
 html, body {
     height: 100%;
     margin: 0;
     color: var(--text);
-    font: 14px/1.4 var(--sans);
+    font: 14px/20px var(--sans);
     -webkit-font-smoothing: antialiased;
 }
 
-/* on html only: a background on body would paint over body::before */
+/* the gradient; on html only: a background on body would paint over
+   body::before */
 html {
-    background: var(--bg);
+    background: linear-gradient(160deg, #002147 0%, #00142a 42%, #00080f 100%) fixed;
 }
 
-/* soft colour behind the glass: the Gaia logo's sage, navy and coral */
+/* light in the blue, so the glass over it reads as glass */
 body::before {
     content: "";
     position: fixed;
-    inset: -10%;
+    inset: 0;
     z-index: -1;
     background:
-        radial-gradient(40% 45% at 18% 12%, rgba(143, 179, 160, 0.20), transparent 70%),
-        radial-gradient(45% 50% at 85% 85%, rgba(44, 74, 122, 0.30), transparent 70%),
-        radial-gradient(30% 35% at 70% 20%, rgba(233, 110, 96, 0.09), transparent 70%);
-    filter: blur(40px);
+        radial-gradient(55% 50% at 12% 8%, rgba(0, 146, 255, 0.18), transparent 70%),
+        radial-gradient(45% 55% at 92% 92%, rgba(0, 90, 184, 0.22), transparent 70%),
+        radial-gradient(30% 35% at 70% 30%, rgba(0, 146, 255, 0.07), transparent 70%);
 }
 
 body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px;
-    box-sizing: border-box;
 }
 
-.glass {
-    background: var(--glass);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    backdrop-filter: var(--blur);
-    -webkit-backdrop-filter: var(--blur);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 40px rgba(0, 0, 0, 0.25);
-}
-
-/* ---- header ---- */
+/* ---- the top bar ---- */
 
 header {
+    /* above the page, for the menu that opens from it */
+    position: relative;
+    z-index: 10;
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 8px 28px;
-    padding: 10px 16px;
+    gap: 28px;
+    height: 62px;
+    padding: 0 28px;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--stroke);
+}
+
+/* its glass on a layer of its own: an element with a backdrop-filter
+   blurs only what is inside it for the elements in it, and the menu in
+   the bar must blur the page under it */
+header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--glass);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+}
+
+/* the menu: blurred more, so that what is under it does not read */
+#menu {
+    --blur: blur(40px);
 }
 
 .brand {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+.brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+}
+
+.divider {
+    display: none;
 }
 
 #title {
+    font-size: 18px;
     font-weight: 600;
-    letter-spacing: -0.01em;
+    letter-spacing: 0.01em;
 }
 
-.sub {
-    color: var(--faint);
-    font-size: 0.9em;
-}
-
+/* the lights: square tags */
 #leds {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px 22px;
+    align-items: center;
+    gap: 8px;
 }
 
 .chip {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    font-size: 0.92em;
-    cursor: default;
+    height: 26px;
+    padding: 0 11px;
+    font-size: 13px;
+    color: var(--text-2);
     white-space: nowrap;
+    cursor: default;
+    border: 1px solid rgba(140, 200, 255, 0.28);
+    border-radius: 0;
+    box-sizing: border-box;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
-.chip .label {
-    color: var(--dim);
+.chip:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(140, 200, 255, 0.5);
+    color: var(--text);
 }
 
 .chip .value {
     color: var(--text);
+    font: 12px var(--mono);
     font-variant-numeric: tabular-nums;
 }
 
-/* the light: off, wait, ok, error; data-act brightens it for activity
-   (r: reads, received; w: writes, sent) */
+/* the light: a small square; off, wait, ok, error; data-act brightens it for
+   activity (r: reads, received; w: writes, sent) */
 .led {
     width: 7px;
     height: 7px;
-    border-radius: 50%;
-    background: rgba(255, 255, 255, 0.18);
-    transition: background 0.25s, transform 0.25s;
+    border-radius: 0;
+    background: rgba(255, 255, 255, 0.25);
 }
 
 .chip[data-state="ok"] .led { background: var(--ok); }
 .chip[data-state="wait"] .led { background: var(--wait); animation: breathe 1.6s ease-in-out infinite; }
+.chip[data-state="error"] { border-color: rgba(255, 138, 143, 0.45); }
 .chip[data-state="error"] .led { background: var(--error); }
 .chip[data-state="error"] .value { color: var(--error); }
-
-.chip[data-act] .led {
-    background: #fff;
-    transform: scale(1.25);
-    transition: none;
-}
+.chip[data-act] .led { background: #fff; }
 
 @keyframes breathe {
-    50% { opacity: 0.4; }
+    50% { opacity: 0.35; }
 }
 
 #status {
     margin-left: auto;
-    color: var(--dim);
-    font-size: 0.92em;
+    font-size: 13px;
+    color: var(--text-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 40vw;
+    min-width: 0;
 }
 
 #status.error {
     color: var(--error);
 }
 
-/* ---- panels ---- */
+/* the storage menu, at the end of the bar */
+.menu {
+    position: relative;
+    flex-shrink: 0;
+    margin-right: -8px;
+}
+
+#menu-button {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-2);
+    fill: currentColor;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+#menu-button:hover, #menu-button[aria-expanded="true"] {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text);
+}
+
+#menu-button:focus-visible, #menu [role^=menuitem]:focus-visible, #confirm button:focus-visible {
+    outline: 2px solid var(--blue-bright);
+    outline-offset: -2px;
+}
+
+#menu {
+    position: absolute;
+    top: calc(100% + 12px);
+    right: 0;
+    z-index: 20;
+    width: 330px;
+    padding: 6px;
+    /* glass like the bars, blurred more: what is under it must not read */
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--stroke-strong);
+    border-radius: 0;
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+}
+
+.menu-head {
+    padding: 8px 12px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-3);
+}
+
+#menu [role^=menuitem] {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+#menu [role^=menuitem]:hover, #menu [role^=menuitem]:focus {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+/* the layout in use: a bar at its left */
+#menu [role=menuitemradio] {
+    border-left: 2px solid transparent;
+}
+
+#menu [role=menuitemradio][aria-checked="true"] {
+    border-left-color: var(--blue-bright);
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.menu-sep {
+    height: 1px;
+    margin: 6px 0;
+    background: var(--stroke-strong);
+}
+
+.menu-title {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-weight: 600;
+}
+
+.menu-title em {
+    font: 12px var(--mono);
+    color: var(--blue-soft);
+}
+
+.menu-sub {
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text-2);
+}
+
+/* the confirmation: a card, its title on glass, black inside */
+#confirm {
+    width: min(440px, calc(100vw - 32px));
+    padding: 0;
+    color: var(--text);
+    background: #000;
+    border: 1px solid var(--stroke-strong);
+    border-radius: 0;
+    overflow: hidden;
+}
+
+#confirm::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(6px);
+}
+
+#confirm h2 {
+    margin: 0;
+    padding: 16px 22px;
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.07);
+    border-bottom: 1px solid var(--stroke);
+}
+
+#confirm p {
+    margin: 0;
+    padding: 20px 22px 4px;
+    color: var(--text-2);
+}
+
+#confirm .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 20px 22px;
+}
+
+#confirm button {
+    height: 32px;
+    padding: 0 16px;
+    border: 1px solid var(--stroke-strong);
+    border-radius: 0;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+}
+
+#confirm button:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+#confirm button.primary {
+    border-color: transparent;
+    background: var(--blue);
+    font-weight: 600;
+}
+
+#confirm button.primary:hover {
+    background: #0a6ad0;
+}
+
+/* ---- the cards ---- */
 
 main {
     position: relative;
@@ -163,31 +367,62 @@ main {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 0;
+    padding: 8px 28px 28px;
 }
 
+/* transparent: the title bar's glass needs the gradient behind it; the
+   console's body is black, the display's shows the gradient around its
+   black canvas */
 .panel {
     display: flex;
     flex-direction: column;
+    border: 1px solid var(--stroke-strong);
+    border-radius: 0;
     overflow: hidden;
 }
 
+/* the title bar: glass, over the gradient (the card's black starts below) */
 .panel-bar {
     display: flex;
+    align-items: center;
     justify-content: space-between;
-    padding: 9px 14px 0;
-    font-size: 0.85em;
-    color: var(--dim);
+    height: 42px;
+    padding: 0 16px;
+    flex-shrink: 0;
+    font-size: 14px;
+    font-weight: 600;
+    background: var(--glass);
+    border-bottom: 1px solid var(--stroke);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
 }
 
-.dim {
-    color: var(--faint);
+/* an OSTREE-style tag: small, bold, on a blue tint */
+.badge {
+    padding: 2px 7px;
+    border-radius: 0;
+    background: rgba(0, 146, 255, 0.16);
+    color: var(--blue-soft);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    letter-spacing: 0.06em;
     font-variant-numeric: tabular-nums;
 }
 
-/* the framebuffer: as large as fits, its aspect kept */
+.badge:empty {
+    display: none;
+}
+
+.term-body {
+    background: #000;
+}
+
+/* the framebuffer: at its full size where it fits, else as large as fits
+   (its aspect kept); the console takes the rest */
 #screen {
-    flex: 1;
+    flex: 0 1 auto;
     min-height: 0;
     width: min(100%, 1400px);
 }
@@ -199,43 +434,43 @@ main {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 10px 14px 14px;
+    padding: 12px;
 }
 
 #display {
     max-width: 100%;
     max-height: 100%;
     background: #000;
-    border-radius: 8px;
-    box-shadow: 0 0 0 1px var(--line);
+    outline: 1px solid rgba(255, 255, 255, 0.06);
     image-rendering: pixelated;
-    outline: none;
     /* fingers are the guest's pointer, not the page's scroll and zoom */
     touch-action: none;
-    transition: box-shadow 0.2s;
 }
 
 #display:focus {
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+    outline: 2px solid var(--blue-bright);
+    outline-offset: 2px;
 }
 
 #display-note {
     position: absolute;
-    color: var(--faint);
+    font-size: 13px;
+    color: var(--text-3);
     pointer-events: none;
 }
 
-/* the console: a fixed share of the height, at most about 120 columns wide */
+/* the console: the height the display leaves, at least about 9 lines;
+   at most about 120 columns wide */
 #console {
+    flex: 1 1 0;
     width: min(100%, 1100px);
-    height: 36vh;
-    min-height: 11em;
+    min-height: 12em;
 }
 
 .term-body {
     flex: 1;
     min-height: 0;
-    padding: 8px 6px 8px 14px;
+    padding: 10px 6px 10px 16px;
 }
 
 #terminal {
@@ -243,8 +478,8 @@ main {
     height: 100%;
 }
 
-/* the terminal: transparent over the glass, a thin scroll bar that shows
-   under the pointer. Chrome ignores ::-webkit-scrollbar wherever
+/* the terminal: see-through over the card's black, a thin scroll bar that
+   shows under the pointer. Chrome ignores ::-webkit-scrollbar wherever
    scrollbar-color or scrollbar-width is set, so those two are only for the
    browsers without it (Firefox). */
 #terminal .xterm-viewport {
@@ -254,7 +489,7 @@ main {
 @supports not selector(::-webkit-scrollbar) {
     #terminal .xterm-viewport {
         scrollbar-width: thin;
-        scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+        scrollbar-color: rgba(140, 200, 255, 0.25) transparent;
     }
 }
 
@@ -264,21 +499,189 @@ main {
 #terminal .xterm-viewport::-webkit-scrollbar-corner { background: transparent; }
 
 #terminal .xterm-viewport::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(140, 200, 255, 0.16);
     border: 2px solid transparent;
-    border-radius: 8px;
+    border-radius: 0;
     background-clip: padding-box;
 }
 
 #terminal .xterm-viewport:hover::-webkit-scrollbar-thumb {
-    background-color: rgba(255, 255, 255, 0.2);
+    background-color: rgba(140, 200, 255, 0.32);
 }
 
 #terminal .xterm-viewport::-webkit-scrollbar-thumb:active {
-    background-color: rgba(255, 255, 255, 0.35);
+    background-color: var(--blue-bright);
 }
 
-/* ---- the loading screen, over the panels until the kernel speaks ---- */
+/* ---- the divider between the two cards (deimos-web.js, split): the
+   gap between them, dragged to share the space ---- */
+
+#splitter {
+    position: relative;
+    flex: 0 0 8px;
+    width: min(100%, 1400px);
+    cursor: row-resize;
+    touch-action: none;
+}
+
+/* its grip: a short line, brighter under the pointer, blue while held */
+#splitter::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 48px;
+    height: 2px;
+    transform: translate(-50%, -50%);
+    background: rgba(255, 255, 255, 0.16);
+    transition: background 0.15s;
+}
+
+#splitter:hover::after {
+    background: rgba(255, 255, 255, 0.45);
+}
+
+#splitter:focus-visible {
+    outline: none;
+}
+
+#splitter:focus-visible::after, body.dragging #splitter::after {
+    background: var(--blue-bright);
+}
+
+body.columns #splitter {
+    width: auto;
+    align-self: stretch;
+    cursor: col-resize;
+}
+
+body.columns #splitter::after {
+    width: 2px;
+    height: 48px;
+}
+
+body.tabs #splitter, body.no-display #splitter {
+    display: none;
+}
+
+/* while dragging: no text selected, the cursor kept */
+body.dragging {
+    user-select: none;
+    cursor: row-resize;
+}
+
+body.columns.dragging {
+    cursor: col-resize;
+}
+
+/* a share set by the divider: the console that much, the display the rest */
+body.split-set:not(.tabs) #console {
+    flex: 0 0 var(--serial-share);
+    min-height: 0;
+    min-width: 0;
+}
+
+body.split-set:not(.tabs) #screen {
+    flex: 1 1 0;
+}
+
+body.split-set.columns:not(.tabs) #screen {
+    width: auto;
+}
+
+/* ---- tabs: one card at a time, when the display has no room for its
+   framebuffer at full size above the console (deimos-web.js, tabs) ---- */
+
+#tabs {
+    display: none;
+}
+
+body.tabs #tabs {
+    display: flex;
+    width: min(100%, 1400px);
+    height: 42px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    background: var(--glass);
+    border: 1px solid var(--stroke-strong);
+    border-bottom: 0;
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
+}
+
+#tabs [role=tab] {
+    height: 100%;
+    padding: 0 20px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font: 600 14px var(--sans);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+
+#tabs [role=tab]:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text);
+}
+
+#tabs [role=tab][aria-selected="true"] {
+    color: var(--text);
+    border-bottom-color: var(--blue-bright);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+#tabs [role=tab]:focus-visible {
+    outline: 2px solid var(--blue-bright);
+    outline-offset: -2px;
+}
+
+/* the tab bar takes the cards' title bars' place */
+body.tabs main {
+    gap: 0;
+}
+
+body.tabs .panel-bar {
+    display: none;
+}
+
+body.tabs #screen, body.tabs #console {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    width: min(100%, 1400px);
+}
+
+body.tabs[data-tab="display"] #console,
+body.tabs[data-tab="console"] #screen {
+    display: none;
+}
+
+/* ---- split horizontal: the cards side by side, centred, the console a
+   fixed share of the width ---- */
+
+body.columns main {
+    flex-direction: row;
+    align-items: stretch;
+    justify-content: center;
+}
+
+body.columns #screen {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: 1400px;
+}
+
+body.columns #console {
+    flex: 0 0 auto;
+    width: min(40%, 680px);
+    height: auto;
+    min-height: 0;
+}
+
+/* ---- the loading screen, over the cards until the kernel speaks ---- */
 
 #loader {
     position: absolute;
@@ -287,12 +690,11 @@ main {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px;
-    border-radius: var(--radius);
-    background: rgba(13, 14, 17, 0.35);
-    backdrop-filter: blur(28px) saturate(120%);
-    -webkit-backdrop-filter: blur(28px) saturate(120%);
-    transition: opacity 0.5s ease, visibility 0.5s;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    transition: opacity 0.4s ease, visibility 0.4s;
 }
 
 #loader.gone {
@@ -300,47 +702,55 @@ main {
     visibility: hidden;
 }
 
+/* a card too: its head on glass, its steps on black */
 .loader-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: min(100%, 360px);
-    padding: 28px 26px 22px;
+    width: min(100%, 420px);
     box-sizing: border-box;
+    border: 1px solid var(--stroke-strong);
+    border-radius: 0;
+    overflow: hidden;
+}
+
+.loader-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 22px 24px;
+    background: var(--glass);
+    border-bottom: 1px solid var(--stroke);
+    backdrop-filter: var(--blur);
+    -webkit-backdrop-filter: var(--blur);
 }
 
 .loader-logo {
-    width: 76px;
-    height: 76px;
-    margin-bottom: 16px;
-}
-
-.loader-logo img {
-    width: 100%;
-    height: 100%;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
-    opacity: 0.95;
+    flex-shrink: 0;
 }
 
 .loader-title {
-    font-size: 1.15em;
+    font-size: 20px;
+    line-height: 28px;
     font-weight: 600;
-    letter-spacing: -0.01em;
 }
 
 .loader-sub {
-    margin: 2px 0 18px;
-    color: var(--faint);
-    font-size: 0.88em;
+    font-size: 13px;
+    color: var(--text-2);
 }
 
-/* a quiet line that runs while it loads */
-.loader-line {
+.loader-body {
     position: relative;
-    width: 100%;
-    height: 1px;
-    margin-bottom: 14px;
-    background: var(--line);
+    padding: 18px 24px 22px;
+    background: #000;
+}
+
+/* an indeterminate bar along the top of the body */
+.loader-line {
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 2px;
     overflow: hidden;
 }
 
@@ -348,70 +758,71 @@ main {
     content: "";
     position: absolute;
     inset: 0 auto 0 0;
-    width: 30%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.7), transparent);
-    animation: run 1.6s ease-in-out infinite;
+    width: 35%;
+    background: linear-gradient(90deg, transparent, var(--blue-bright), transparent);
+    animation: run 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 #loader.failed .loader-line::after {
     display: none;
 }
 
+#loader.failed .loader-line {
+    background: var(--error);
+}
+
 @keyframes run {
     from { transform: translateX(-100%); }
-    to { transform: translateX(340%); }
+    to { transform: translateX(290%); }
 }
 
 #loader-steps {
     list-style: none;
     margin: 0;
     padding: 0;
-    width: 100%;
 }
 
 #loader-steps li {
     display: grid;
-    grid-template-columns: 14px 1fr auto;
+    grid-template-columns: 16px 1fr auto;
     align-items: center;
-    column-gap: 8px;
-    padding: 4px 0;
-    font-size: 0.92em;
-    color: var(--faint);
-    transition: color 0.25s;
+    column-gap: 10px;
+    padding: 5px 0;
+    font-size: 13px;
+    color: var(--text-3);
 }
 
 #loader-steps li em {
-    font-style: normal;
-    font-size: 0.92em;
-    color: var(--faint);
+    font: 12px var(--mono);
+    color: var(--text-3);
     font-variant-numeric: tabular-nums;
 }
 
-/* the step's mark: pending (a ring), active (a breathing dot), done (a
-   dot), error (a red dot), skip (a dash) */
+/* the step's mark, a small square: pending (an outline), active (blue, breathing),
+   done, error, skip (a dash) */
 #loader-steps li i {
-    width: 6px;
-    height: 6px;
-    justify-self: center;
-    border-radius: 50%;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+    width: 8px;
+    height: 8px;
+    border-radius: 0;
+    box-shadow: inset 0 0 0 1px rgba(214, 237, 255, 0.3);
 }
 
 #loader-steps li[data-state="active"] { color: var(--text); }
-#loader-steps li[data-state="active"] i { background: var(--text); box-shadow: none; animation: breathe 1.2s ease-in-out infinite; }
-#loader-steps li[data-state="done"] { color: var(--dim); }
+#loader-steps li[data-state="active"] em { color: var(--blue-soft); }
+#loader-steps li[data-state="active"] i { background: var(--blue-bright); box-shadow: none; animation: breathe 1.2s ease-in-out infinite; }
+#loader-steps li[data-state="done"] { color: var(--text-2); }
 #loader-steps li[data-state="done"] i { background: var(--ok); box-shadow: none; }
 #loader-steps li[data-state="error"] { color: var(--error); }
 #loader-steps li[data-state="error"] i { background: var(--error); box-shadow: none; }
-#loader-steps li[data-state="skip"] i { width: 7px; height: 1px; border-radius: 0; background: var(--faint); box-shadow: none; }
+#loader-steps li[data-state="skip"] i { height: 2px; border-radius: 0; background: var(--text-3); box-shadow: none; }
 
 /* a download's progress, under its step while it runs */
 #loader-steps .bar {
     grid-column: 2 / 4;
-    height: 2px;
-    margin-top: 5px;
-    border-radius: 2px;
-    background: var(--line);
+    height: 3px;
+    margin-top: 6px;
+    border-radius: 0;
+    background: rgba(140, 200, 255, 0.14);
     overflow: hidden;
     display: none;
 }
@@ -424,21 +835,24 @@ main {
     display: block;
     height: 100%;
     width: 0;
-    background: rgba(255, 255, 255, 0.75);
+    border-radius: 0;
+    background: linear-gradient(90deg, var(--blue), var(--blue-bright));
     transition: width 0.15s linear;
 }
 
 #loader-steps .bar.unknown b {
-    width: 30%;
+    width: 40%;
     animation: run 1.4s ease-in-out infinite;
 }
 
 #loader-error {
-    margin-top: 14px;
-    width: 100%;
+    margin-top: 16px;
+    padding: 10px 12px;
+    border-left: 2px solid var(--error);
+    border-radius: 0;
+    background: rgba(255, 138, 143, 0.08);
     color: var(--error);
-    font-size: 0.88em;
-    line-height: 1.45;
+    font-size: 13px;
     overflow-wrap: anywhere;
 }
 
@@ -459,17 +873,22 @@ body.no-display #console {
     width: min(100%, 1400px);
 }
 
-/* narrow screens: lights without their names */
-@media (max-width: 720px) {
-    .chip .label, .sub {
-        display: none;
+/* narrow screens: the lights without their names, no status text */
+@media (max-width: 760px) {
+    header {
+        gap: 10px;
+        padding: 0 12px;
     }
     #leds {
-        gap: 6px 14px;
+        gap: 4px;
     }
-    #status {
-        max-width: 100%;
-        margin-left: 0;
-        width: 100%;
+    .chip {
+        padding: 0 8px;
+    }
+    .chip .label, #status, #title {
+        display: none;
+    }
+    main {
+        padding: 12px;
     }
 }

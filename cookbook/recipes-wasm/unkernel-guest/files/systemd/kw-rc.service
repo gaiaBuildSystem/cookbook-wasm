@@ -8,7 +8,7 @@
 # relay. kwhotplug and wland stay in this unit's cgroup.
 
 [Unit]
-Description=unkernel kw layer setup
+Description=Early boot setup
 DefaultDependencies=no
 ConditionPathExists=/usr/lib/kw/rc
 Conflicts=shutdown.target

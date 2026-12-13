@@ -10,10 +10,11 @@
     <link rel="stylesheet" href="deimos-web.css">
 </head>
 <body>
-    <header class="glass">
+    <header>
         <div class="brand">
+            <img class="brand-logo" src="gaia-logo.png" alt="Gaia" width="24" height="24">
+            <span class="divider" aria-hidden="true"></span>
             <span id="title">{{TITLE}}</span>
-            <span class="sub">on unkernel</span>
         </div>
         <div id="leds">
             <span class="chip" id="led-kernel" data-state="wait">
@@ -30,36 +31,92 @@
             </span>
         </div>
         <span id="status">Loading ...</span>
+        <div class="menu">
+            <button id="menu-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu" title="Storage in this browser">
+                <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="13" cy="8" r="1.25"/></svg>
+            </button>
+            <div id="menu" role="menu" hidden>
+                <div class="menu-layout" role="group" aria-labelledby="menu-layout-head">
+                    <div class="menu-head" id="menu-layout-head">Layout</div>
+                    <button type="button" role="menuitemradio" data-layout="auto" aria-checked="true">
+                        <span class="menu-title">Automatic</span>
+                        <span class="menu-sub">Split while the display fits, else tabs</span>
+                    </button>
+                    <button type="button" role="menuitemradio" data-layout="tabs" aria-checked="false">
+                        <span class="menu-title">Tabs</span>
+                        <span class="menu-sub">Display and Serial one at a time</span>
+                    </button>
+                    <button type="button" role="menuitemradio" data-layout="columns" aria-checked="false">
+                        <span class="menu-title">Split horizontal</span>
+                        <span class="menu-sub">Display and Serial side by side, centred</span>
+                    </button>
+                    <button type="button" role="menuitemradio" data-layout="rows" aria-checked="false">
+                        <span class="menu-title">Split vertical</span>
+                        <span class="menu-sub">Display above Serial, centred</span>
+                    </button>
+                    <div class="menu-sep" role="separator"></div>
+                </div>
+                <div class="menu-head">Storage in this browser</div>
+                <button type="button" role="menuitem" data-clean="base">
+                    <span class="menu-title">Clean base disk<em data-size="base"></em></span>
+                    <span class="menu-sub">Delete the saved root file system and download it again</span>
+                </button>
+                <button type="button" role="menuitem" data-clean="storage">
+                    <span class="menu-title">Clean storage<em data-size="storage"></em></span>
+                    <span class="menu-sub">Delete your changes: the data disk starts again from new</span>
+                </button>
+            </div>
+        </div>
     </header>
+    <dialog id="confirm">
+        <form method="dialog">
+            <h2></h2>
+            <p></p>
+            <div class="actions">
+                <button value="cancel" type="submit">Cancel</button>
+                <button value="ok" type="submit" class="primary"></button>
+            </div>
+        </form>
+    </dialog>
     <main>
         <div id="loader" role="status" aria-live="polite">
-            <div class="loader-card glass">
-                <div class="loader-logo">
-                    <img src="gaia-logo.png" alt="Gaia" width="76" height="76">
+            <div class="loader-card">
+                <div class="loader-head">
+                    <img class="loader-logo" src="gaia-logo.png" alt="Gaia" width="48" height="48">
+                    <div>
+                        <div class="loader-title">{{TITLE}}</div>
+                        <div class="loader-sub">Built with Gaia</div>
+                    </div>
                 </div>
-                <div class="loader-title">{{TITLE}}</div>
-                <div class="loader-sub">built with Gaia &middot; running on unkernel</div>
+                <div class="loader-body">
                 <div class="loader-line"></div>
                 <ol id="loader-steps">
                     <li data-step="files"><i></i><span>Checking the files</span><em></em></li>
+                    <li data-step="distro"><i></i><span>Root file system</span><em></em><div class="bar"><b></b></div></li>
                     <li data-step="disk"><i></i><span>Data disk</span><em></em></li>
                     <li data-step="kernel"><i></i><span>Kernel</span><em></em><div class="bar"><b></b></div></li>
                     <li data-step="initrd"><i></i><span>Initramfs</span><em></em><div class="bar"><b></b></div></li>
-                    <li data-step="compile"><i></i><span>Compiling the kernel</span><em></em></li>
+                    <li data-step="compile"><i></i><span>Booting the kernel</span><em></em></li>
                     <li data-step="start"><i></i><span>Starting</span><em></em></li>
                 </ol>
                 <div id="loader-error" hidden></div>
+                </div>
             </div>
         </div>
-        <section id="screen" class="panel glass">
-            <div class="panel-bar"><span>Display</span><span id="screen-info" class="dim"></span></div>
+        <div id="tabs" role="tablist" aria-label="View">
+            <button type="button" role="tab" id="tab-display" data-tab="display" aria-controls="screen" aria-selected="false" tabindex="-1">Display</button>
+            <button type="button" role="tab" id="tab-console" data-tab="console" aria-controls="console" aria-selected="true">Serial</button>
+        </div>
+        <section id="screen" class="panel">
+            <div class="panel-bar"><span>Display</span><span id="screen-info" class="badge"></span></div>
             <div class="screen-body">
-                <canvas id="display" tabindex="0" width="1024" height="768"></canvas>
+                <canvas id="display" tabindex="0" width="1280" height="720"></canvas>
                 <div id="display-note">Nothing on the display yet</div>
             </div>
         </section>
-        <section id="console" class="panel glass">
-            <div class="panel-bar"><span>Console</span><span class="dim">hvc0</span></div>
+        <div id="splitter" role="separator" tabindex="0" aria-controls="console" aria-label="Resize the display and the serial console"></div>
+        <section id="console" class="panel">
+            <div class="panel-bar"><span>Serial</span><span class="badge">hvc0</span></div>
             <div class="term-body">
                 <div id="terminal"></div>
             </div>

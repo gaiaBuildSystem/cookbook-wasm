@@ -6,7 +6,7 @@
 # a restart keeps the open sessions.
 
 [Unit]
-Description=unkernel host sessions (kwtty)
+Description=Host terminal sessions (kwtty)
 ConditionPathExists=/usr/bin/kwbox
 After=kw-net.service
 
