@@ -3,19 +3,26 @@
 # Copyright (c) 2026 MicroHobby
 # SPDX-License-Identifier: MIT
 
-# The web page that boots the distro in a browser, next to the artifacts
-# in the deploy folder (after the bundle step: the erofs image is there):
+# The web page that boots the distro in a browser: everything it needs in
+# deploy/web-assets/, a folder that can be served (or copied) on its own
+# (after the bundle step: the erofs image is there):
 #
 #   index.html, deimos-web.js, deimos-web.css   the page (files/)
+#   gaia-logo.png         the loading screen's logo (Gaia's, from
+#                         gaiaBuildSystem/.github, 256 px)
 #   deimos-web.json       the files it boots: vmlinux32.wasm,
 #                         initramfs.cpio.gz, the .erofs image, the data
 #                         disk template; the command line; the data disk's
 #                         name (the distro's, as /usr/lib/kw-distro)
-#   serve.mjs             a static server with Range requests (node serve.mjs)
+#   serve.mjs             a static server with Range requests and the
+#                         guest's network (node serve.mjs)
 #   web/unkernel/         unkernel's browser SDK (web.mjs, its chunks, virgl)
 #   web/xterm/            xterm.js and its fit add-on
+#   vmlinux32.wasm, initramfs.cpio.gz, the .erofs image, kwdata.kwsparse.gz
+#                         the deploy folder's, hard links (copies where
+#                         the file system has none)
 #
-# Serve the deploy folder (node serve.mjs, or any server with Range
+# Serve web-assets (node web-assets/serve.mjs, or any server with Range
 # requests) and open it in Chrome or Edge.
 
 # use the xonsh environment to update the OS environment
@@ -45,6 +52,7 @@ _WORK = f"{_BUILD_PATH}/tmp/{_MACHINE}/deimos-web"
 _DL = f"{_WORK}/dl"
 _STAGE = f"{_WORK}/stage"
 _DEPLOY_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/deploy"
+_ASSETS = f"{_DEPLOY_PATH}/web-assets"
 
 # the distro's name, as unkernel-guest's erofs.xsh gives it
 _name = os.environ.get('UNKERNEL_DISTRO_NAME') or \
@@ -104,16 +112,25 @@ with open(f"{_path}/files/index.html") as f:
     _html = f.read().replace("{{TITLE}}", _DISTRO_NAME)
 with open(f"{_out}/index.html", "w") as f:
     f.write(_html)
-for _f in ["deimos-web.js", "deimos-web.css", "serve.mjs"]:
+for _f in ["deimos-web.js", "deimos-web.css", "serve.mjs", "gaia-logo.png"]:
     shutil.copyfile(f"{_path}/files/{_f}", f"{_out}/{_f}")
 with open(f"{_out}/deimos-web.json", "w") as f:
     json.dump(_cfg, f, indent=4)
     f.write("\n")
 
-# deploy/ is root's (Gaia Core's disk.sh makes it): copy as core does
-sudo -k rm -rf @(f"{_DEPLOY_PATH}/web")
-sudo -k cp -r @(f"{_out}/.") @(f"{_DEPLOY_PATH}/")
-sudo -k chmod -R a+rX @(f"{_DEPLOY_PATH}/web")
+# deploy/ is root's (Gaia Core's disk.sh makes it): copy as core does.
+# The page's files from earlier versions of this recipe, in deploy/ itself,
+# go.
+sudo -k rm -rf @(_ASSETS) @(f"{_DEPLOY_PATH}/web")
+for _f in ["index.html", "deimos-web.js", "deimos-web.css", "deimos-web.json", "serve.mjs"]:
+    sudo -k rm -f @(f"{_DEPLOY_PATH}/{_f}")
+sudo -k mkdir -p @(_ASSETS)
+sudo -k cp -r @(f"{_out}/.") @(f"{_ASSETS}/")
+for _k in ["kernel", "initrd", "distro", "datadisk"]:
+    _src = f"{_DEPLOY_PATH}/{_cfg[_k]}"
+    _dst = f"{_ASSETS}/{_cfg[_k]}"
+    sudo -k sh -c @(f'cp -l "{_src}" "{_dst}" 2>/dev/null || cp "{_src}" "{_dst}"')
+sudo -k chmod -R a+rX @(_ASSETS)
 
-print(f"web page in {_DEPLOY_PATH}: node serve.mjs there, then open http://localhost:8080/",
+print(f"web page in {_ASSETS}: node {_ASSETS}/serve.mjs, then open http://localhost:8080/",
       color=Color.WHITE, bg_color=BgColor.GREEN)

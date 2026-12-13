@@ -41,11 +41,11 @@ The outputs are in `build-DeimOS-Reference/tmp/wasm/deploy/`:
 |------------------------------------------|----------------------------------------------------------------|
 | `vmlinux32.wasm`                         | the kernel, its memory lowered to 32 bits (runs on every engine) |
 | `vmlinux.wasm`                           | the kernel, wasm64                                             |
-| `initramfs.cpio.gz`                      | the initramfs: Gaia's `initramfs-busybox` with this cookbook's `/init` and unkernel's kw layer |
+| `initramfs.cpio.gz`                      | the initramfs: Gaia's `initramfs-busybox` with this cookbook's steps and unkernel's kw layer |
 | `DeimOS-Reference-wasm-0-4-0.erofs`      | DeimOS: the root file system, read-only erofs labelled `kwroot` |
 | `kwdata.kwsparse.gz`                     | the data disk template (empty ext4 labelled `kwdata`)          |
 | `vmlinux-smp.wasm`, `vmlinux32-smp.wasm` | the SMP kernel, with `UNKERNEL_SMP=true`                       |
-| `index.html`, `deimos-web.*`, `web/`, `serve.mjs` | the web page that boots DeimOS in a browser (below)   |
+| `web-assets/`                            | the web page that boots DeimOS in a browser, with everything it loads (below) |
 | `DeimOS-Reference-wasm-0-4-0.img`        | the disk image Gaia builds the rootfs in; not used to boot     |
 
 Boot DeimOS with unkernel's CLI, from an unkernel checkout (Node 24.20 or
@@ -65,13 +65,14 @@ root's changes between boots on a data disk (made from the template when
 
 ### In a browser
 
-The deploy folder is also a web page (the `deimos-web` recipe): serve it
-with a server that answers HTTP Range requests and open it in Chrome or
-Edge (JSPI):
+`deploy/web-assets/` is a web page that boots DeimOS (the `deimos-web`
+recipe), with everything it loads: serve it with a server that answers
+HTTP Range requests and open it in Chrome or Edge (JSPI). The folder
+stands on its own, so it can be copied to any web server:
 
 ```sh
-cd /home/$USER/workdir/build-DeimOS-Reference/tmp/wasm/deploy
-node serve.mjs 8080          # Node 18 or later, no packages; --lan for other machines
+node /home/$USER/workdir/build-DeimOS-Reference/tmp/wasm/deploy/web-assets/serve.mjs 8080
+# Node 18 or later, no packages; --lan for other machines
 ```
 
 then http://localhost:8080/. The page boots the same separate files as the
@@ -87,6 +88,24 @@ keyboard and the pointer (`/dev/input/*`, while a guest program has them
 open): the absolute pointer where a program opened it (X, libinput), else
 the relative mouse; a finger is a touchscreen on the first and a touchpad
 (drag to move, tap to click) on the second. No on-screen keyboard.
+
+While it loads, a loading screen with Gaia's logo lists the steps: the
+file check, the data disk, the kernel's and the initramfs's downloads
+(with progress bars), compiling the kernel, and its start. It fades out
+when the kernel first prints on the console, and on a failure it stays,
+with the failed step in red and the reason below it.
+
+The header's lights show the state of each part; hover one for details:
+
+| Light   | Green | Amber | Red | Flashes |
+|---------|-------|-------|-----|---------|
+| Kernel  | running (uptime) | loading, booting | the browser cannot run it, files missing, boot failed | |
+| Network | the Wisp server answers | checking, reconnecting | no server | packets received, sent |
+| Disk    | the data disk is saved in this browser | changes stay in memory (`?data=0`, or a disk that cannot be saved) | a disk error | block reads, writes |
+| Display | a program is drawing (its mode) | | | |
+
+A gray light is off: no network (`?wisp=0`), no display, or nothing
+drawing.
 
 A browser has no sockets, so the guest's network is a Wisp server
 (unkernel's `wispBackend`): `serve.mjs` is one, at `/wisp/`, and opens the
@@ -228,11 +247,14 @@ initramfs; keep those when changing it.
   from the kernel's unkernel commit (its browser SDK; the kernel's host
   imports are the SDK's, so bump it with `kwemu`'s ref), and xterm.js with
   its fit add-on.
-- `deploy.xsh` (after the bundle step) puts in the deploy folder the page
-  (`files/`: `index.html`, `deimos-web.js`, `deimos-web.css`, `serve.mjs`),
-  `deimos-web.json` (the files it boots, the command line, the data disk's
-  name), the SDK's `web.mjs` and its chunks in `web/unkernel/`, and xterm.js
-  in `web/xterm/`.
+- `deploy.xsh` (after the bundle step) puts in `deploy/web-assets/` the
+  page (`files/`: `index.html`, `deimos-web.js`, `deimos-web.css`,
+  `serve.mjs`), `deimos-web.json` (the files it boots, the command line,
+  the data disk's name), the SDK's `web.mjs` and its chunks in
+  `web/unkernel/`, xterm.js in `web/xterm/`, and the files it boots
+  (`vmlinux32.wasm`, `initramfs.cpio.gz`, the `.erofs` image,
+  `kwdata.kwsparse.gz`): hard links to the deploy folder's, copies where
+  the file system has none.
 
 ### What changes from the other machines
 

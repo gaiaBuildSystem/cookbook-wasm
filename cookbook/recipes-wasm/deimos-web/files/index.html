@@ -11,16 +11,58 @@
 </head>
 <body>
     <header>
-        <span id="title">{{TITLE}}</span>
+        <div class="brand">
+            <span class="mark" aria-hidden="true"></span>
+            <span id="title">{{TITLE}}</span>
+            <span class="sub">on unkernel</span>
+        </div>
+        <div id="leds">
+            <span class="chip" id="led-kernel" data-state="wait">
+                <i class="led"></i><span class="label">Kernel</span><span class="value">loading</span>
+            </span>
+            <span class="chip" id="led-net" data-state="off">
+                <i class="led"></i><span class="label">Network</span><span class="value">-</span>
+            </span>
+            <span class="chip" id="led-disk" data-state="off">
+                <i class="led"></i><span class="label">Disk</span><span class="value">-</span>
+            </span>
+            <span class="chip" id="led-display" data-state="off">
+                <i class="led"></i><span class="label">Display</span><span class="value">-</span>
+            </span>
+        </div>
         <span id="status">Loading ...</span>
     </header>
     <main>
-        <section id="screen">
-            <canvas id="display" tabindex="0" width="1024" height="768"></canvas>
-            <div id="display-note">Nothing on the display yet</div>
+        <div id="loader" role="status" aria-live="polite">
+            <div class="loader-card">
+                <div class="loader-logo">
+                    <img src="gaia-logo.png" alt="Gaia" width="128" height="128">
+                </div>
+                <div class="loader-title">{{TITLE}}</div>
+                <div class="loader-sub">built with Gaia &middot; running on unkernel</div>
+                <ol id="loader-steps">
+                    <li data-step="files"><i></i><span>Checking the files</span><em></em></li>
+                    <li data-step="disk"><i></i><span>Data disk</span><em></em></li>
+                    <li data-step="kernel"><i></i><span>Kernel</span><em></em><div class="bar"><b></b></div></li>
+                    <li data-step="initrd"><i></i><span>Initramfs</span><em></em><div class="bar"><b></b></div></li>
+                    <li data-step="compile"><i></i><span>Compiling the kernel</span><em></em></li>
+                    <li data-step="start"><i></i><span>Starting</span><em></em></li>
+                </ol>
+                <div id="loader-error" hidden></div>
+            </div>
+        </div>
+        <section id="screen" class="panel">
+            <div class="panel-bar"><span>Display</span><span id="screen-info" class="dim"></span></div>
+            <div class="screen-body">
+                <canvas id="display" tabindex="0" width="1024" height="768"></canvas>
+                <div id="display-note">Nothing on the display yet</div>
+            </div>
         </section>
-        <section id="console">
-            <div id="terminal"></div>
+        <section id="console" class="panel">
+            <div class="panel-bar"><span>Console</span><span class="dim">hvc0</span></div>
+            <div class="term-body">
+                <div id="terminal"></div>
+            </div>
         </section>
     </main>
     <script src="web/xterm/xterm.js"></script>
