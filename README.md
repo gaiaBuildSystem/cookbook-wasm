@@ -257,10 +257,11 @@ runs on one CPU.
   `GAIA_DISTRO`, or `UNKERNEL_DISTRO_NAME`) and `/usr/lib/kw-image` (an id
   per build), and makes the erofs image (`UNKERNEL_EROFS_OPTS`, default
   `-zlz4hc -C131072`) from what `UNKERNEL_EROFS_SOURCE` names: `rootfs`
-  (the default) or `ostree`, the OSTree sysroot of an OTA distro
-  (`tmp/MACHINE/ostree/deploy`, which cookbook-phobos's `ostree` recipe
-  makes in its bundle step, before this one), as a device's OTA image
-  holds it; then the two files are at the sysroot's top.
+  (the default) or `ota`, the root partition of an OTA distro's OTA disk
+  image, the OSTree sysroot (cookbook-phobos's `ostree` recipe makes it in
+  its bundle step, before this one, and leaves it mounted at
+  `tmp/MACHINE/mnt/root-ota`); then the two files are at the sysroot's
+  top.
 
 ### Initramfs: `recipes-init/initramfs-busybox`
 
