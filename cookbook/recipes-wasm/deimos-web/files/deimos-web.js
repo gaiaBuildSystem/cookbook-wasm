@@ -25,21 +25,27 @@
 //   ?data=0           no data disk: the root's changes stay in memory
 //   ?append=...       the kernel command line instead of deimos-web.json's
 //   ?mem=MiB          the guest's memory (default: the SDK's for this device)
+//   ?cpus=N           the guest's CPUs (default: half of this machine's,
+//                     at most 16; more than one needs deimos-web.json's
+//                     kernelSmp and a cross-origin isolated page, which
+//                     serve.mjs makes)
 //   ?lazy=1           do not fetch the distro image before the boot: read it
 //                     in ranges as the guest needs them
 //
-// Needs JSPI (Chrome, Edge). The distro image is fetched whole before the
-// first boot and kept in this browser (the Cache API, "deimos-distro-v1"),
-// which the next boots read it from; a new image on the server (another
-// ETag or size) replaces it. Where the Cache API is missing (plain http
-// other than localhost) or cannot keep it, each boot fetches it whole into
-// memory (the SDK's prefetch), and if that fails too, or with ?lazy=1,
-// the guest reads it with HTTP Range requests: serve this folder with a
-// server that has them (serve.mjs does).
+// Needs JSPI (Chrome, Edge). The kernel runs in a worker (the SDK's worker
+// mode), each CPU in a thread of its own, so the page stays responsive;
+// the disks and the network cross to it as specs. The distro image is
+// fetched whole before the first boot and kept in this browser (the Cache
+// API, "deimos-distro-v1"), which the next boots read it from (the worker
+// reads the kept copy through a blob: URL, with Range requests); a new
+// image on the server (another ETag or size) replaces it. Where the Cache
+// API is missing (plain http other than localhost) or cannot keep it, and
+// with ?lazy=1, the guest reads it from the server with HTTP Range
+// requests: serve this folder with a server that has them (serve.mjs
+// does).
 
 import {
-    checkSupport, createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, openDataDisk, openDistroDisk,
-    resetDataDisk, wispBackend,
+    checkSupport, createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, resetDataDisk,
 } from "./web/unkernel/web.mjs";
 
 const status = document.getElementById("status");
@@ -381,7 +387,8 @@ function showFrames (vm) {
 // before the next animation frame reads it. The kernel reports the close
 // (wasm_driver_fb_attach(NULL), the SDK's onDisplay(null), synchronously)
 // before it frees the pixels, so they are still at kwfb's address then:
-// copy them onto the canvas. Needs the kernel on this thread (vm.kernel).
+// copy them onto the canvas. Needs the kernel on this thread (vm.kernel),
+// so not in worker mode, where the last frame the worker sent stays.
 const fb = { vm: null, addr: 0, mode: null };
 
 const FOURCC_ARGB8888 = 0x34325241;   // "AR24": kwfb.alpha=1; else XRGB8888 "XR24"
@@ -502,32 +509,34 @@ function forwardInput (vm) {
     canvas.addEventListener("blur", () => ev.releaseAll());
 }
 
-// The distro image as createKernel's `distro`: the copy kept in this
-// browser (downloaded first if it has none, or an older one), else the
-// SDK's disk over HTTP, fetched whole into memory before the boot; with
-// ?lazy=1, that disk without the fetch.
+// The distro image as createKernel's `distro`, a disk spec the kernel's
+// worker opens: the copy kept in this browser (downloaded first if it has
+// none, or an older one) through a blob: URL, read in ranges from the
+// browser's storage; else, and with ?lazy=1, the image on the server, read
+// in ranges as the guest needs them.
 async function prepareDistro (url, head) {
+    const server = { kind: "http", url, readOnly: true, prefetch: false };
     if (params.get("lazy") === "1") {
         loader.step("distro", "skip", "on demand");
-        return openDistroDisk(url, { prefetch: false, log: (m) => console.log(m) });
+        return server;
     }
     loader.step("distro", "active");
     try {
         const kept = await keptDistro(url, head);
         if (kept) return kept;
     } catch (e) {
-        console.warn(`the root file system cannot be kept in this browser (${e?.message ?? e}): fetching it into memory`);
+        console.warn(`the root file system cannot be kept in this browser (${e?.message ?? e}): reading it from the server`);
     }
-    const disk = await openDistroDisk(url, { prefetch: Number.MAX_SAFE_INTEGER, log: (m) => console.log(m) });
-    await fetched(disk);
-    return disk;
+    loader.step("distro", "done", "on demand");
+    return server;
 }
 
 // The distro image kept in the Cache API, one at a time, under its URL,
 // marked with the server's ETag (else Last-Modified) and size: a disk
-// that reads it from there, after downloading it if the one kept is
-// another (or none). Null without the Cache API or a way to tell images
-// apart.
+// spec that reads it from there (a blob: URL of it, which the worker reads
+// in ranges, as from a server without validators), after downloading it if
+// the one kept is another (or none). Null without the Cache API or a way
+// to tell images apart.
 const DISTRO_CACHE = "deimos-distro-v1";
 async function keptDistro (url, head) {
     if (typeof caches === "undefined" || !head?.ok) return null;
@@ -573,71 +582,7 @@ async function keptDistro (url, head) {
         throw new Error("the copy kept is incomplete");
     }
     loader.step("distro", "done", detail);
-    return blobDisk(blob);
-}
-
-// A read-only disk over a Blob (the kept image, which the browser reads
-// from its storage): read in 1 MiB pieces, the last 64 kept in memory.
-function blobDisk (blob) {
-    const PIECE = 1 << 20, KEEP = 64;
-    const pieces = new Map();   // index -> Promise<Uint8Array>, least recently used first
-    const piece = (i) => {
-        let p = pieces.get(i);
-        if (p) {
-            pieces.delete(i);
-        } else {
-            p = blob.slice(i * PIECE, (i + 1) * PIECE).arrayBuffer().then((b) => new Uint8Array(b));
-            p.catch(() => pieces.delete(i));
-            if (pieces.size >= KEEP) pieces.delete(pieces.keys().next().value);
-        }
-        pieces.set(i, p);
-        return p;
-    };
-    return {
-        size: Math.floor(blob.size / 512) * 512,
-        readOnly: true,
-        async read (off, views) {
-            let pos = off;
-            for (const v of views) {
-                for (let o = 0; o < v.length;) {
-                    const i = Math.floor(pos / PIECE), at = pos - i * PIECE;
-                    const data = await piece(i);
-                    const k = Math.min(v.length - o, data.length - at);
-                    if (k <= 0) throw new Error("read past the end of the image");
-                    v.set(data.subarray(at, at + k), o);
-                    o += k;
-                    pos += k;
-                }
-            }
-        },
-        write () {
-            throw new Error("the distro image is read-only");
-        },
-    };
-}
-
-// Until the distro image's prefetch is over, its progress on the loading
-// screen. A failed one leaves the image to be read in ranges.
-async function fetched (distro) {
-    say("Downloading the root file system ...");
-    for (;;) {
-        const s = distro.stats;
-        if (!s || s.prefetchState === "none") {
-            loader.step("distro", "done", "on demand");
-            return;
-        }
-        if (s.prefetchState === "done") {
-            loader.step("distro", "done", bytes(s.prefetchBytes));
-            return;
-        }
-        if (s.prefetchState === "failed") {
-            console.warn("the distro image's download failed: reading it in ranges");
-            loader.step("distro", "done", "on demand");
-            return;
-        }
-        loader.bar("distro", s.prefetchBytes, s.prefetch || distro.size);
-        await new Promise((r) => setTimeout(r, 100));
-    }
+    return { kind: "http", url: URL.createObjectURL(blob), readOnly: true, prefetch: false, ignoreValidator: true, cacheTurns: false };
 }
 
 // ---- the storage menu: clean the base disk or the data disk ----
@@ -832,7 +777,15 @@ async function boot () {
     say("Checking the files ...");
     const missing = [];
     const heads = {};
-    for (const k of ["kernel", "initrd", "distro", "datadisk"]) {
+    // the CPUs: ?cpus=N, else half of this machine's; more than one needs
+    // the SMP kernel (kernelSmp) and a cross-origin isolated page
+    const cpus = Math.min(16, Math.max(1, Number(params.get("cpus")) ||
+        Math.floor((navigator.hardwareConcurrency || 2) / 2)));
+    const smp = cpus > 1 && !!cfg.kernelSmp;
+    if (cpus > 1 && !cfg.kernelSmp) console.warn(`deimos-web.json has no kernelSmp: one CPU instead of ${cpus}`);
+    if (smp && !crossOriginIsolated) console.warn("the page is not cross-origin isolated: the kernel gets one CPU (serve it with COOP and COEP, as serve.mjs does)");
+    const kernelFile = smp ? cfg.kernelSmp : cfg.kernel;
+    for (const k of [smp ? "kernelSmp" : "kernel", "initrd", "distro", "datadisk"]) {
         const r = await fetch(here(cfg[k]), { method: "HEAD", cache: "no-store" }).catch(() => null);
         heads[k] = r;
         if (!r?.ok) missing.push(`${cfg[k]} (${r ? `HTTP ${r.status}` : "no response"})`);
@@ -852,32 +805,18 @@ async function boot () {
     const distroReady = prepareDistro(here(cfg.distro).href, heads.distro);
     distroReady.catch(() => {});   // reported where it is awaited
 
-    // the data disk: IndexedDB "kwdisk:<name>-v1", its own, not unkernel's page's
+    // the data disk: IndexedDB "kwdisk:<name>-v1", its own, not unkernel's
+    // page's; a spec the kernel's worker opens (whether it is kept is
+    // known once the kernel started: vm.disks, below)
     const info = { disk: "", net: "" };
     const disks = [];
     if (params.get("data") !== "0") {
-        say("Opening the data disk ...");
-        loader.step("disk", "active", "opening");
+        say("Getting the data disk ...");
+        loader.step("disk", "active", "template");
         leds.disk.set("wait", "opening");
         const template = new Uint8Array(await (await fetch(here(cfg.datadisk))).arrayBuffer());
-        const data = await openDataDisk({
-            template, name: cfg.name, log: (m) => console.log(m),
-            onError: (e) => {
-                console.error(e);
-                leds.disk.set("error", "error", `the data disk failed: ${e?.message ?? e}`);
-            },
-        });
-        if (data.notice) {
-            console.warn(data.notice);
-            info.disk = `data disk ${data.notice}: changes are lost on reload`;
-            leds.disk.set("wait", "memory", info.disk);
-            loader.step("disk", "done", "in memory");
-        } else {
-            info.disk = `data disk saved in this browser (IndexedDB kwdisk:${cfg.name}-v1)`;
-            leds.disk.set("ok", "saved", info.disk);
-            loader.step("disk", "done", "saved");
-        }
-        disks.push(data);
+        disks.push({ kind: "data", template, name: cfg.name });
+        loader.step("disk", "done", "ready");
     } else {
         info.disk = "no data disk (?data=0): changes are lost on reload";
         leds.disk.set("wait", "memory", info.disk);
@@ -902,8 +841,8 @@ async function boot () {
         info.net = "no network (?wisp=0)";
         leds.net.set("off", "off", info.net);
     }
-    // the guest's connection to it, from wispBackend's log
-    const netLog = (m) => {
+    // the guest's connection to it, from the worker's log (wispBackend's lines)
+    const log = (m) => {
         console.log(m);
         if (/wisp connected/.test(m)) leds.net.set("ok", "online");
         else if (/unavailable/.test(m)) leds.net.set("error", "no server");
@@ -917,15 +856,17 @@ async function boot () {
     if (size) leds.display.set("off", "idle", `fb0${gpu ? ", virtio-gpu" : ""}${gl ? " with GL" : ""}: nothing shown yet`);
     else leds.display.set("off", "none", "no display (?display=0)");
 
-    say("Booting ...");
+    say(`Booting with ${cpus} CPU${cpus > 1 ? "s" : ""} ...`);
     leds.kernel.set("wait", "booting");
     const vm = await createKernel({
-        kernel: here(cfg.kernel),
+        worker: true,
+        cpus: smp ? cpus : 1,
+        kernel: here(kernelFile),
         initrd: here(cfg.initrd),
         cmdline: params.get("append") ?? cfg.cmdline,
         distro,
         disks,
-        net: wisp ? wispBackend(wisp, { log: netLog }) : undefined,
+        net: wisp ? { kind: "net", backend: { kind: "wisp", servers: wisp } } : undefined,
         memoryMiB: mem,
         display: size ?? false,
         gpu,
@@ -951,10 +892,29 @@ async function boot () {
             say(`Booting: ${p.stage} ...`);
             loaderProgress(p);
         },
-        log: (m) => console.log(m),
+        onDiskError: (index, e) => {
+            console.error(e);
+            leds.disk.set("error", "error", `the data disk failed: ${e?.message ?? e}`);
+        },
+        log,
     });
 
     fb.vm = vm;
+    // once the worker started: the data disk as it opened it (kept, or in
+    // memory and why), and the CPUs it got
+    vm.started.then(() => {
+        const data = vm.disks.find((d) => d.kind === "data");
+        if (data?.notice) {
+            console.warn(data.notice);
+            info.disk = `data disk ${data.notice}: changes are lost on reload`;
+            leds.disk.set("wait", "memory", info.disk);
+        } else if (data) {
+            info.disk = `data disk saved in this browser (IndexedDB kwdisk:${cfg.name}-v1)`;
+            leds.disk.set("ok", "saved", info.disk);
+        }
+        const st = vm.stats();
+        if (st.cpus < cpus) console.warn(`${st.cpus} CPU${st.cpus > 1 ? "s" : ""} of ${cpus} asked for${st.cpuLimit ? `: ${st.cpuLimit}` : ""}`);
+    }, () => {});
     say(running);
     watch(vm, info);
     // a kernel that is quiet on the console still gets the page
@@ -969,6 +929,15 @@ async function boot () {
     addEventListener("pagehide", () => { if (sessionStorage.getItem(CLEAN_KEY) !== "storage") vm.sync?.(); });
 
     const r = await vm.exited;
+    // a reboot (an orderly restart: an OTA update ends with one) boots
+    // again: this page loads afresh, once the data disk has its last writes
+    if (r.kind === "halt" && r.code === 2) {
+        leds.kernel.set("wait", "rebooting");
+        say("Rebooting ...");
+        await vm.sync?.({ timeout: 5000 }).catch(() => {});
+        location.reload();
+        return;
+    }
     leds.kernel.set(r.code === 0 ? "off" : "error", "stopped", `${r.reason} (${r.code})`);
     if (leds.net.state !== "off") leds.net.set("off", "off");
     say(`Stopped: ${r.reason} (${r.code}); reload to boot again`, r.code !== 0);

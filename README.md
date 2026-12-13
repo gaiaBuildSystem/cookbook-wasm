@@ -44,7 +44,7 @@ The outputs are in `build-DeimOS-Reference/tmp/wasm/deploy/`:
 | `initramfs.cpio.gz`                      | the initramfs: Gaia's `initramfs-busybox` with this cookbook's steps and unkernel's kw layer |
 | `DeimOS-Reference-wasm-0-4-0.erofs`      | DeimOS: the root file system, read-only erofs labelled `kwroot` |
 | `kwdata.kwsparse.gz`                     | the data disk template (empty ext4 labelled `kwdata`)          |
-| `vmlinux-smp.wasm`, `vmlinux32-smp.wasm` | the SMP kernel, with `UNKERNEL_SMP=true`                       |
+| `vmlinux-smp.wasm`, `vmlinux32-smp.wasm` | the SMP kernel (`UNKERNEL_SMP`, on by default)                 |
 | `web-assets/`                            | the web page that boots DeimOS in a browser, with everything it loads (below) |
 | `DeimOS-Reference-wasm-0-4-0.img`        | the disk image Gaia builds the rootfs in; not used to boot     |
 
@@ -76,9 +76,14 @@ node /home/$USER/workdir/build-DeimOS-Reference/tmp/wasm/deploy/web-assets/serve
 ```
 
 then http://localhost:8080/. The page boots the same separate files as the
-CLI (`vmlinux32.wasm`, `initramfs.cpio.gz`, the `.erofs` image) with
-unkernel's browser SDK, and keeps the data disk in the browser's IndexedDB
-(`kwdisk:deimos-v1`), made from `kwdata.kwsparse.gz` on first use.
+CLI (`vmlinux32-smp.wasm`, or `vmlinux32.wasm` for one CPU,
+`initramfs.cpio.gz`, the `.erofs` image) with unkernel's browser SDK, and
+keeps the data disk in the browser's IndexedDB (`kwdisk:deimos-v1`), made
+from `kwdata.kwsparse.gz` on first use. The kernel runs in a worker (the
+SDK's worker mode), with half of the machine's CPUs (at most 16), each in a
+thread of its own; that needs the page cross-origin isolated, which
+`serve.mjs` makes (COOP and COEP headers; another server must send them
+too, else the kernel gets one CPU).
 The framebuffer (`/dev/fb0`) is the canvas at the top, the console (the
 login shell) the terminal at the bottom. The canvas stays black until a
 guest program draws on it (the kernel has no framebuffer console) and keeps
@@ -166,8 +171,9 @@ none), `?gpu=0` no virtio-gpu (`/dev/dri/card0`, 2D KMS, on by default with
 a display; its picture replaces the framebuffer's while a program has set a
 mode), `?gl=1` its 3D side (guest OpenGL through virgl on the browser's
 WebGL2), `?wisp=URL` another Wisp server (`0`: no network), `?data=0` no data
-disk, `?append=...` another command line, `?mem=MiB`, `?lazy=1` the
-root file system read in ranges instead of fetched before the boot.
+disk, `?append=...` another command line, `?mem=MiB`, `?cpus=N` the
+guest's CPUs, `?lazy=1` the root file system read in ranges instead of
+fetched before the boot.
 
 ## How it works
 
@@ -211,8 +217,11 @@ Replaces Gaia Core's `linux` recipe, which the distro excludes
 of unkernel's `kw_defconfig` plus `CONFIG_LOCALVERSION`); compare it with
 the tree's `kw_defconfig` when bumping the kernel.
 
-`UNKERNEL_SMP` (default `false`, set in `kwemu.json`; or in the shell with
-`--overrideEnv`) turns the SMP kernel on in `kwemu` and `linux-wasm`.
+`UNKERNEL_SMP` (default `true`, set in `kwemu.json`; or in the shell with
+`--overrideEnv`) builds the SMP kernel too in `kwemu` and `linux-wasm`,
+which the page boots for more than one CPU (`kernelSmp` in
+`deimos-web.json`); `false` builds the single-CPU kernel only, and the page
+runs on one CPU.
 
 ### unkernel's guest side and the distro image: `recipes-wasm/unkernel-guest`
 
@@ -246,8 +255,12 @@ the tree's `kw_defconfig` when bumping the kernel.
   passwordless `sudo` and the `audio`, `video` and `input` groups.
 - `erofs.xsh` (bundle step) writes `/usr/lib/kw-distro` (`deimos`, from
   `GAIA_DISTRO`, or `UNKERNEL_DISTRO_NAME`) and `/usr/lib/kw-image` (an id
-  per build), and makes the erofs image from the rootfs
-  (`UNKERNEL_EROFS_OPTS`, default `-zlz4hc -C131072`).
+  per build), and makes the erofs image (`UNKERNEL_EROFS_OPTS`, default
+  `-zlz4hc -C131072`) from what `UNKERNEL_EROFS_SOURCE` names: `rootfs`
+  (the default) or `ostree`, the OSTree sysroot of an OTA distro
+  (`tmp/MACHINE/ostree/deploy`, which cookbook-phobos's `ostree` recipe
+  makes in its bundle step, before this one), as a device's OTA image
+  holds it; then the two files are at the sysroot's top.
 
 ### Initramfs: `recipes-init/initramfs-busybox`
 
@@ -278,6 +291,15 @@ takes the place of core's (an ext4 root by `LABEL=`):
 The steps share state through `/run/kw-boot.env` and their functions
 through `lib/boot.sh` (`/kw/lib/boot.sh`).
 
+Another recipe can change how the root is put together: `boot.sh` sources
+each `/kw/lib/root.d/*.sh` last, which may redefine `overlay LOWER UPPER
+WORK` (mount the root at `/mnt/root` from the image's mount and the upper
+layer; `overlay_plain` is the kw layer on top of the image), `unroot`
+(undo it) and `preswitch` (what else the root needs, from `90-root.sh`
+before the switch). cookbook-phobos's `ostree` recipe adds one for an
+OSTree sysroot image: the deployment that OSTree's `uEnv.txt` names
+becomes the root, as u-boot and `ostree-prepare-root` do on a device.
+
 `kw.xsh` (`afterDeployInitramfsRecipes`, after every recipe's
 `initramfsRecipes`) installs the steps, `boot.sh`, the base shell's root
 (`/kw/base`, `{{MACHINE}}` replaced), the kw layer (`/kw/layer`),
@@ -305,6 +327,9 @@ initramfs; keep those when changing it.
   (`vmlinux32.wasm`, `initramfs.cpio.gz`, the `.erofs` image,
   `kwdata.kwsparse.gz`): hard links to the deploy folder's, copies where
   the file system has none.
+
+When the guest reboots (an orderly restart, as an OTA update ends), the
+page syncs the data disk and loads again, which boots again.
 
 ### What changes from the other machines
 

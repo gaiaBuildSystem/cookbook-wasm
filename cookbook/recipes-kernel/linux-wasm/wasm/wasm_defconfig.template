@@ -65,7 +65,8 @@ CONFIG_PACKET=y
 CONFIG_UNIX=y
 CONFIG_INET=y
 CONFIG_IP_MULTICAST=y
-# IPv4 Docker bridge and Debian's iptables-nft rules
+# IPv4 Docker bridge, with iptables-nft's rules (unkernel's images) or
+# iptables-legacy's (Gaia Core's docker recipe, below)
 CONFIG_BRIDGE=y
 CONFIG_NETFILTER=y
 CONFIG_NF_CONNTRACK=y
@@ -79,6 +80,20 @@ CONFIG_NETFILTER_XT_NAT=y
 CONFIG_NETFILTER_XT_TARGET_MASQUERADE=y
 CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
 CONFIG_NETFILTER_XT_MATCH_CONNTRACK=y
+# the legacy tables too (iptables-legacy), as every other Gaia machine's
+# kernel has them: Gaia Core's docker recipe sets the iptables alternative
+# to iptables-legacy. Built in (the wasm machine has no modules); in 7.x
+# behind NETFILTER_XTABLES_LEGACY and IP_NF_IPTABLES_LEGACY. No IPv6 ones:
+# the kernel has no IPv6
+CONFIG_NETFILTER_XTABLES_LEGACY=y
+CONFIG_IP_NF_IPTABLES_LEGACY=y
+CONFIG_IP_NF_IPTABLES=y
+CONFIG_IP_NF_FILTER=y
+CONFIG_IP_NF_TARGET_REJECT=y
+CONFIG_IP_NF_NAT=y
+CONFIG_IP_NF_TARGET_MASQUERADE=y
+CONFIG_IP_NF_MANGLE=y
+CONFIG_IP_NF_RAW=y
 # defaults Docker does not use: netdev hooks, SCTP tracking, IGMP snooping
 # CONFIG_NETFILTER_INGRESS is not set
 # CONFIG_NETFILTER_EGRESS is not set

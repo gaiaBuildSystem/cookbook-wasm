@@ -15,6 +15,15 @@
 #
 # UNKERNEL_DISTRO_NAME names it (default: GAIA_DISTRO, "deimos");
 # UNKERNEL_EROFS_OPTS are mkfs.erofs's compression options.
+#
+# UNKERNEL_EROFS_SOURCE says what the image holds: "rootfs" (the default,
+# the rootfs above) or "ostree", the OSTree sysroot of an OTA distro
+# (tmp/MACHINE/ostree/deploy, which cookbook-phobos's ostree recipe makes
+# in its bundle step, before this one: ostree/repo, the deployment,
+# boot/loader/uEnv.txt), as it goes on a device's OTA image. Then
+# kw-distro and kw-image are at the sysroot's top (usr/lib/), where the
+# initramfs reads them, and the ostree recipe's initramfs hook boots the
+# deployment uEnv.txt names (/kw/lib/root.d, initramfs-busybox's boot.sh).
 
 # use the xonsh environment to update the OS environment
 $UPDATE_OS_ENVIRON = True
@@ -44,6 +53,17 @@ _IMAGE_MNT_ROOT = f"{_BUILD_PATH}/tmp/{_MACHINE}/mnt/root"
 _DEPLOY_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/deploy"
 _EROFS_PATH = _DEPLOY_PATH + "/" + re.sub(r'\.img$', '', _IMAGE_NAME) + ".erofs"
 
+_source = os.environ.get('UNKERNEL_EROFS_SOURCE') or "rootfs"
+if _source == "rootfs":
+    _SRC = _IMAGE_MNT_ROOT
+elif _source == "ostree":
+    _SRC = f"{_BUILD_PATH}/tmp/{_MACHINE}/ostree/deploy"
+    for _p in ["ostree/repo", "ostree/deploy", "boot/loader/uEnv.txt"]:
+        if not os.path.exists(f"{_SRC}/{_p}"):
+            Error_Out(f"{_SRC}/{_p} not found (the ostree recipe's bundle step makes the sysroot)", Error.ENOENT)
+else:
+    Error_Out(f"UNKERNEL_EROFS_SOURCE '{_source}' is neither rootfs nor ostree", Error.EINVAL)
+
 _name = os.environ.get('UNKERNEL_DISTRO_NAME') or \
     re.sub(r'[^a-z0-9]', '', os.environ.get('GAIA_DISTRO', 'deimos').lower())
 if not re.fullmatch(r'[a-z0-9]+', _name):
@@ -52,10 +72,11 @@ if not re.fullmatch(r'[a-z0-9]+', _name):
 _stamp = datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')
 _img = f"{_name}-{_DISTRO_MAJOR}.{_DISTRO_MINOR}.{_DISTRO_PATCH}-{_DISTRO_BUILD}-{_stamp}"
 
-print(f"creating the {_name} erofs image ...", color=Color.WHITE, bg_color=BgColor.GREEN)
+print(f"creating the {_name} erofs image from the {_source} ...", color=Color.WHITE, bg_color=BgColor.GREEN)
 
-echo @(_name) | sudo -k tee @(f"{_IMAGE_MNT_ROOT}/usr/lib/kw-distro") > /dev/null
-echo @(_img) | sudo -k tee @(f"{_IMAGE_MNT_ROOT}/usr/lib/kw-image") > /dev/null
+sudo -k mkdir -p @(f"{_SRC}/usr/lib")
+echo @(_name) | sudo -k tee @(f"{_SRC}/usr/lib/kw-distro") > /dev/null
+echo @(_img) | sudo -k tee @(f"{_SRC}/usr/lib/kw-image") > /dev/null
 
 # the chroot's bind mounts must not end up in the image (they may be
 # unmounted already: the clean step ignores them too)
@@ -64,7 +85,7 @@ for _m in ["dev/pts", "dev", "proc", "sys"]:
 
 sudo -k rm -f @(_EROFS_PATH)
 sudo -k mkfs.erofs @(shlex.split(os.environ.get('UNKERNEL_EROFS_OPTS', ''))) \
-    -L kwroot --exclude-path=lost+found @(_EROFS_PATH) @(_IMAGE_MNT_ROOT)
+    -L kwroot --exclude-path=lost+found @(_EROFS_PATH) @(_SRC)
 sudo -k chown @(f"{os.getuid()}:{os.getgid()}") @(_EROFS_PATH)
 
 print(f"{_EROFS_PATH} ({_img})", color=Color.WHITE, bg_color=BgColor.GREEN)

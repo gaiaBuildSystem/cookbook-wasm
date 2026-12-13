@@ -16,6 +16,20 @@
 #   ut              the root's upper layer: data, tmpfs or none (base shell)
 #   why             why the root's changes are not kept, or why the base
 #                   shell
+#
+# How the root is put together can be changed by other recipes: each
+# /kw/lib/root.d/*.sh is sourced last (in every step) and may redefine
+#
+#   overlay LOWER UPPER WORK   mount the root at /mnt/root from the image's
+#                              mount LOWER and the upper layer UPPER (work
+#                              directory WORK); overlay_plain is this
+#                              file's: the kw layer on top of LOWER
+#   unroot                     undo what overlay mounted
+#   preswitch                  in 90-root.sh, after /dev, /proc, /sys, /run
+#                              and /data were moved into /mnt/root: what
+#                              else the root needs before the switch
+#
+# (cookbook-phobos's ostree recipe does, for an OSTree sysroot image.)
 
 export PATH=/bin
 umask 022
@@ -80,10 +94,14 @@ lower() {
 		ln -sfn busybox /kw/lower/bin/clear
 }
 
-# overlay LOWER UPPER WORK: the root at /mnt/root, the kw layer on top of LOWER
-overlay() {
+# overlay_plain LOWER UPPER WORK: the root at /mnt/root, the kw layer on top
+# of LOWER; overlay, unroot, preswitch: see the top
+overlay_plain() {
 	mount -t overlay overlay -o "lowerdir=/kw/lower/layer:$1,upperdir=$2,workdir=$3,redirect_dir=off,index=off,xino=off,metacopy=off" /mnt/root
 }
+overlay() { overlay_plain "$@"; }
+unroot() { ! mountpoint -q /mnt/root || umount /mnt/root; }
+preswitch() { :; }
 
 # base_root REASON: no distro to boot. The root becomes the base shell: an
 # overlay of the kw layer and /kw/base (its /etc/inittab, profile and
@@ -91,7 +109,7 @@ overlay() {
 # boots as it would a distro.
 base_root() {
 	why=$1 ut=none
-	mountpoint -q /mnt/root && umount /mnt/root
+	unroot
 	mountpoint -q /kw/tmp && umount /kw/tmp
 	echo "[initramfs] no distro: $why"
 	lower || { echo "[initramfs] cannot copy the initramfs to /kw/lower"; return 1; }
@@ -100,3 +118,8 @@ base_root() {
 		mkdir /kw/tmp/upper /kw/tmp/work &&
 		overlay /kw/lower/base /kw/tmp/upper /kw/tmp/work
 }
+
+# the recipes' changes to how the root is put together (see the top)
+for h in /kw/lib/root.d/*.sh; do
+	if [ -r "$h" ]; then . "$h"; fi
+done

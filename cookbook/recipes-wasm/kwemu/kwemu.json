@@ -10,7 +10,7 @@
         "linux/arm64": "60e46a0ea1a9971d8fed50cc9666614ad649a1ab"
     },
     "env": {
-        "UNKERNEL_SMP": "false"
+        "UNKERNEL_SMP": "true"
     },
     "hostDeps": [
         "git"

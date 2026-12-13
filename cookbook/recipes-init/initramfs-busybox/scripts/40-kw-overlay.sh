@@ -90,7 +90,7 @@ distro_root() {
 		if ! overlay /kw/distro "$upper" "$work"; then
 			safe "the overlay could not be mounted (see dmesg)"
 		elif ! check; then
-			umount /mnt/root
+			unroot
 			safe "$bad with your changes (a broken shell, C library or init?)"
 		else
 			ut=data

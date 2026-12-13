@@ -17,6 +17,7 @@
 #                             (layer/) and the distro image's mount
 #                             (distro/)
 #   /tmp                      a new tmpfs
+#   (what a recipe's preswitch moves, /kw/lib/boot.sh)
 #
 # and writes /run/kw-base, the boot's state for the kw layer: name=,
 # image=, upper=data|tmpfs|none, why=, state=, dev=, fstype= (kw-overlay,
@@ -49,5 +50,7 @@ fi
 mkdir -p /mnt/root/tmp /mnt/root/run/kw-lower
 mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /mnt/root/tmp
 mount --move /kw/lower /mnt/root/run/kw-lower || exit 1
+# what a recipe's root.d adds (an OSTree root: /sysroot, /run/ostree-booted)
+preswitch || exit 1
 echo "[initramfs] root: ${name:-base shell} (upper: $ut${why:+, $why})"
 exit 0

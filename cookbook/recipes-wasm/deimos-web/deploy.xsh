@@ -10,15 +10,19 @@
 #   index.html, deimos-web.js, deimos-web.css   the page (files/)
 #   gaia-logo.png         the loading screen's logo (Gaia's, from
 #                         gaiaBuildSystem/.github, 256 px)
-#   deimos-web.json       the files it boots: vmlinux32.wasm,
-#                         initramfs.cpio.gz, the .erofs image, the data
-#                         disk template; the command line; the data disk's
-#                         name (the distro's, as /usr/lib/kw-distro)
+#   deimos-web.json       the files it boots: vmlinux32.wasm (and
+#                         vmlinux32-smp.wasm, kernelSmp, when the kernel
+#                         recipe built it: UNKERNEL_SMP, the page's
+#                         several CPUs), initramfs.cpio.gz, the .erofs
+#                         image, the data disk template; the command line;
+#                         the data disk's name (the distro's, as
+#                         /usr/lib/kw-distro)
 #   serve.mjs             a static server with Range requests and the
 #                         guest's network (node serve.mjs)
 #   web/unkernel/         unkernel's browser SDK (web.mjs, its chunks, virgl)
 #   web/xterm/            xterm.js and its fit add-on
-#   vmlinux32.wasm, initramfs.cpio.gz, the .erofs image, kwdata.kwsparse.gz
+#   vmlinux32.wasm, vmlinux32-smp.wasm, initramfs.cpio.gz, the .erofs image,
+#   kwdata.kwsparse.gz
 #                         the deploy folder's, hard links (copies where
 #                         the file system has none)
 #
@@ -67,7 +71,11 @@ _cfg = {
     "datadisk": "kwdata.kwsparse.gz",
     "cmdline": "console=hvc0 rdinit=/init",
 }
-for _k in ["kernel", "initrd", "distro", "datadisk"]:
+# the SMP kernel, if the kernel recipe built it (UNKERNEL_SMP)
+if os.path.isfile(f"{_DEPLOY_PATH}/vmlinux32-smp.wasm"):
+    _cfg["kernelSmp"] = "vmlinux32-smp.wasm"
+_files = [_k for _k in ["kernel", "kernelSmp", "initrd", "distro", "datadisk"] if _k in _cfg]
+for _k in _files:
     if not os.path.isfile(f"{_DEPLOY_PATH}/{_cfg[_k]}"):
         Error_Out(f"{_DEPLOY_PATH}/{_cfg[_k]} not found", Error.ENOENT)
 
@@ -126,7 +134,7 @@ for _f in ["index.html", "deimos-web.js", "deimos-web.css", "deimos-web.json", "
     sudo -k rm -f @(f"{_DEPLOY_PATH}/{_f}")
 sudo -k mkdir -p @(_ASSETS)
 sudo -k cp -r @(f"{_out}/.") @(f"{_ASSETS}/")
-for _k in ["kernel", "initrd", "distro", "datadisk"]:
+for _k in _files:
     _src = f"{_DEPLOY_PATH}/{_cfg[_k]}"
     _dst = f"{_ASSETS}/{_cfg[_k]}"
     sudo -k sh -c @(f'cp -l "{_src}" "{_dst}" 2>/dev/null || cp "{_src}" "{_dst}"')
