@@ -3,17 +3,28 @@
 # Copyright (c) 2026 MicroHobby
 # SPDX-License-Identifier: MIT
 
-# Make the rootfs bootable by unkernel's base initramfs, which mounts the
-# distro image under an overlay root, with its kw layer (the kw tools and
-# runtime, /usr/lib/kw) on top, and execs /usr/local/sbin/kw-init.
-# systemd does not come up as PID 1 there, so PID 1 is unkernel's kw-init
-# (bash): the layer's rc, welcome and net (DHCP), a login shell on the
-# console (hvc0) and kwtty serve for the host's sessions. Installed from
-# the unkernel checkout the kwemu recipe fetched, as its Debian image has
-# them (guest/distro/debian/rootfs):
+# Make the rootfs bootable by the initramfs (recipes-init/initramfs-busybox),
+# which mounts the distro image under an overlay root, with unkernel's kw
+# layer (the kw tools and runtime, /usr/lib/kw) on top, and execs
+# /sbin/init: systemd (Gaia Core's systemd recipe). What unkernel's kw-init
+# did as PID 1 becomes units (files/), installed and enabled here:
 #
-#   /usr/local/sbin/kw-init                PID 1
-#   /usr/local/sbin/{poweroff,halt,reboot}  signal kw-init (sudo -n for the user)
+#   kw-rc.service       the kw layer's early boot (/usr/lib/kw/rc)
+#   kw-net.service      DHCP on eth0 (kwnet) with busybox udhcpc;
+#                       NetworkManager leaves eth0 and resolv.conf alone
+#                       (conf.d/90-kw.conf), and udev keeps the name eth0
+#   kw-tty.service      kwtty serve: the host's sessions and exec()
+#   kw-welcome.service  the welcome line and the initramfs's messages
+#   kw-console.service  the console (hvc0) logged in as the user, through
+#                       agetty --autologin; serial-getty@hvc0 is masked
+#                       (it waits for dev-hvc0.device)
+#   system-shutdown/kw-data-stop  leaves /data clean before reboot(2)
+#   binfmt.d/kw-x86.conf          x86_64 and i386 binaries through box64
+#
+# systemd-timesyncd and systemd-time-wait-sync are masked: the guest's
+# clock is the host's. From the unkernel checkout the kwemu recipe fetched
+# (guest/distro/debian/rootfs), as unkernel's Debian image has them:
+#
 #   /usr/local/libexec/kw-binfmt           binfmt_misc's interpreter for
 #                                          x86_64 and i386 binaries (box64,
 #                                          installed on first use)
@@ -38,6 +49,7 @@ from torizon_templates_utils.colors import print,BgColor,Color
 from torizon_templates_utils.errors import Error_Out,Error
 
 # get the common variables
+_path = os.path.dirname(os.path.abspath(__file__))
 _MACHINE = os.environ.get('MACHINE')
 _BUILD_PATH = os.environ.get('BUILD_PATH')
 _USER = os.environ.get('USER_LOGIN_USER')
@@ -47,7 +59,7 @@ _UNKERNEL_PATH = f"{_BUILD_PATH}/tmp/{_MACHINE}/unkernel"
 _KW_ROOTFS = f"{_UNKERNEL_PATH}/guest/distro/debian/rootfs"
 _STAGE = f"{_BUILD_PATH}/tmp/{_MACHINE}/unkernel-guest"
 
-print("installing unkernel's kw-init ...", color=Color.WHITE, bg_color=BgColor.GREEN)
+print("installing unkernel's files ...", color=Color.WHITE, bg_color=BgColor.GREEN)
 
 if not os.path.isdir(_KW_ROOTFS):
     Error_Out(f"{_KW_ROOTFS} not found (the kwemu recipe fetches unkernel)", Error.ENOENT)
@@ -55,10 +67,6 @@ if not os.path.isdir(_KW_ROOTFS):
 # a mirror tree of the files taken, installed by unkernel's own install_tree
 # (guest/lib/stage.sh: drops each file's license header, sets the modes)
 _files = [
-    "usr/local/sbin/kw-init",
-    "usr/local/sbin/poweroff",
-    "usr/local/sbin/halt",
-    "usr/local/sbin/reboot",
     "usr/local/libexec/kw-binfmt",
     "usr/lib/lsb/init-functions.d/90-kw",
 ]
@@ -88,4 +96,39 @@ _bashrc = f"grep -qxF '{_hook}' /etc/bash.bashrc || " + \
     f"printf '\\n%s\\n%s\\n' '# unkernel: the kw profile files in interactive shells' '{_hook}' >> /etc/bash.bashrc"
 sudo -k chroot @(_IMAGE_MNT_ROOT) /bin/bash -c @(_bashrc)
 
-print("unkernel's kw-init installed", color=Color.WHITE, bg_color=BgColor.GREEN)
+print("installing the systemd units ...", color=Color.WHITE, bg_color=BgColor.GREEN)
+
+_FILES = f"{_path}/files"
+_R = _IMAGE_MNT_ROOT
+
+if not os.path.exists(f"{_R}/lib/systemd/systemd"):
+    Error_Out("systemd is not in the rootfs (excluded the systemd recipe?)", Error.ENOENT)
+
+# no kw-init: from an image of this recipe's earlier version
+for _f in ["usr/local/sbin/kw-init", "usr/local/sbin/poweroff",
+           "usr/local/sbin/halt", "usr/local/sbin/reboot"]:
+    sudo -k rm -f @(f"{_R}/{_f}")
+
+_units = ["kw-rc.service", "kw-net.service", "kw-tty.service", "kw-welcome.service"]
+for _u in _units:
+    sudo -k install -m 644 @(f"{_FILES}/systemd/{_u}") @(f"{_R}/usr/lib/systemd/system/{_u}")
+
+with open(f"{_FILES}/systemd/kw-console.service.template") as _t:
+    _console = _t.read().replace("{{USER}}", _USER)
+echo -n @(_console) | sudo -k tee @(f"{_R}/usr/lib/systemd/system/kw-console.service") > /dev/null
+sudo -k chmod 644 @(f"{_R}/usr/lib/systemd/system/kw-console.service")
+_units.append("kw-console.service")
+
+sudo -k install -D -m 755 @(f"{_FILES}/system-shutdown/kw-data-stop") @(f"{_R}/usr/lib/systemd/system-shutdown/kw-data-stop")
+sudo -k install -D -m 644 @(f"{_FILES}/binfmt.d/kw-x86.conf") @(f"{_R}/usr/lib/binfmt.d/kw-x86.conf")
+sudo -k install -D -m 644 @(f"{_FILES}/NetworkManager/90-kw.conf") @(f"{_R}/etc/NetworkManager/conf.d/90-kw.conf")
+
+# eth0 stays eth0 (kw-net.service and the NetworkManager rule name it)
+sudo -k mkdir -p @(f"{_R}/etc/udev/rules.d")
+sudo -k ln -sfn /dev/null @(f"{_R}/etc/udev/rules.d/80-net-setup-link.rules")
+
+_enable = "systemctl enable " + " ".join(_units) + " && " + \
+    "systemctl mask serial-getty@hvc0.service systemd-timesyncd.service systemd-time-wait-sync.service"
+sudo -k chroot @(_R) /bin/bash -c @(_enable)
+
+print("unkernel's files and units installed", color=Color.WHITE, bg_color=BgColor.GREEN)

@@ -1,18 +1,24 @@
+#!/bin/busybox sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 MicroHobby
 # Based on unkernel's guest/base/initramfs/init, Copyright (C) 2026 Pooya Parsa
 #
-# Sourced by /init. The root at /mnt: an overlay of /kw/layer (unkernel's
-# kw tools and runtime, on top) and /kw/distro, with the upper layer
-# /data/distros/NAME/{upper,work} on the data disk, else (no data disk,
-# safe mode, kw.root=initramfs) a tmpfs at /kw/tmp. Checked before use: its
-# /bin/sh runs and its init is executable.
+# A step of Gaia Core's /init (a process of its own). The root at
+# /mnt/root, where core's switch_root takes it: an overlay of the kw layer
+# (unkernel's kw tools and runtime, on top) and /kw/distro, with the upper
+# layer /data/distros/NAME/{upper,work} on the data disk, else (no data
+# disk, safe mode, kw.root=initramfs) a tmpfs at /kw/tmp. Checked before
+# use: its /bin/sh runs and its /sbin/init is executable. Without a distro
+# (30-kw-distro.sh), or with one that cannot boot: the base shell
+# (base_root, /kw/lib/boot.sh).
 #
 # Safe mode: when the check fails on the data upper, this boot runs the
 # distro on a tmpfs upper with /data mounted, the data upper left
 # untouched; the next boot checks again. Everything that decides it runs
 # from here or from the read-only image, never from the upper. unkernel's
 # page watches the console for "kw-overlay: SAFE MODE:".
+
+. /kw/lib/boot.sh
 
 # safe REASON: this boot on a tmpfs upper
 safe() {
@@ -49,20 +55,14 @@ data_upper() {
 	upper=$st/upper work=$st/work
 }
 
-# root UPPER WORK: mount the overlay at /mnt
-root() {
-	mount -t overlay overlay -o "lowerdir=/kw/layer:/kw/distro,upperdir=$1,workdir=$2,redirect_dir=off,index=off,xino=off,metacopy=off" /mnt
-}
-
 # whether the merged root can boot: its /bin/sh runs (a broken shell or C
-# library shows up here) and its init (kw-init, else /sbin/init) is
-# executable. Sets $bad.
+# library shows up here) and its /sbin/init is executable. Sets $bad.
 check() {
 	bad=
-	chroot /mnt /bin/sh -c '[ -x /usr/local/sbin/kw-init ] || [ -x /sbin/init ]' 2>/dev/null && return 0
-	if chroot /mnt /bin/sh -c : 2>/dev/null; then
+	chroot /mnt/root /bin/sh -c '[ -x /sbin/init ]' 2>/dev/null && return 0
+	if chroot /mnt/root /bin/sh -c : 2>/dev/null; then
 		bad="/sbin/init is missing or not executable"
-	elif [ -e /mnt/bin/sh ] || [ -L /mnt/bin/sh ]; then
+	elif [ -e /mnt/root/bin/sh ] || [ -L /mnt/root/bin/sh ]; then
 		bad="/bin/sh does not run"
 	else
 		bad="/bin/sh is missing"
@@ -70,30 +70,43 @@ check() {
 	return 1
 }
 
-if [ -z "$data" ]; then
-	why="no data disk"
-elif [ -z "$name" ]; then
-	why="the image names no distro"
-elif [ "$mode" = initramfs ]; then
-	st=/data/distros/$name why="kw.root=initramfs"
-	say "kw-overlay: kw.root=initramfs: the plain image this time; your root changes stay in $st/upper, unmounted"
-else
-	st=/data/distros/$name
-	data_upper
-fi
-if [ -n "$upper" ]; then
-	if ! root "$upper" "$work"; then
-		safe "the overlay could not be mounted (see dmesg)"
-	elif ! check; then
-		umount /mnt
-		safe "$bad with your changes (a broken shell, C library or init?)"
+# the distro's root, or why= says why not
+distro_root() {
+	upper=
+	lower || { why="cannot copy the initramfs to /kw/lower"; return 1; }
+	mkdir -p /mnt/root
+	if [ -z "$data" ]; then
+		why="no data disk"
+	elif [ -z "$name" ]; then
+		why="the image names no distro"
+	elif [ "$kw_root" = initramfs ]; then
+		st=/data/distros/$name why="kw.root=initramfs"
+		say "kw-overlay: kw.root=initramfs: the plain image this time; your root changes stay in $st/upper, unmounted"
 	else
-		ut=data
+		st=/data/distros/$name
+		data_upper
 	fi
-fi
-if [ -z "$ut" ]; then
+	if [ -n "$upper" ]; then
+		if ! overlay /kw/distro "$upper" "$work"; then
+			safe "the overlay could not be mounted (see dmesg)"
+		elif ! check; then
+			umount /mnt/root
+			safe "$bad with your changes (a broken shell, C library or init?)"
+		else
+			ut=data
+			return 0
+		fi
+	fi
 	ut=tmpfs
+	mkdir -p /kw/tmp
 	mount -t tmpfs -o mode=755 tmpfs /kw/tmp && mkdir /kw/tmp/upper /kw/tmp/work &&
-		root /kw/tmp/upper /kw/tmp/work || base_shell "the overlay of the $name image could not be mounted (see dmesg)"
-	check || base_shell "the $name image cannot boot: $bad"
+		overlay /kw/distro /kw/tmp/upper /kw/tmp/work ||
+		{ why="the overlay of the $name image could not be mounted (see dmesg)"; return 1; }
+	check || { why="the $name image cannot boot: $bad"; return 1; }
+}
+
+if [ -z "$fstype" ] || ! distro_root; then
+	base_root "$why" || { save; exit 1; }
 fi
+save
+exit 0

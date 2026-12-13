@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: the console (hvc0), logged in as {{USER}} through agetty and
+# login (a logind session). Instead of serial-getty@hvc0, which is masked:
+# that one waits for dev-hvc0.device, which only appears once udev has
+# seen hvc0.
+
+[Unit]
+Description=unkernel console login on hvc0
+ConditionPathExists=/dev/hvc0
+After=systemd-user-sessions.service kw-welcome.service
+Before=getty.target
+
+[Service]
+ExecStart=-/sbin/agetty --autologin {{USER}} --noclear --keep-baud hvc0 115200,38400,9600 $TERM
+Environment=TERM=xterm-256color
+Type=idle
+Restart=always
+RestartSec=0
+UtmpIdentifier=hvc0
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/hvc0
+TTYReset=yes
+TTYVHangup=yes
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+
+[Install]
+WantedBy=getty.target

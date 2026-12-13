@@ -12,7 +12,7 @@
 #                         disk template; the command line; the data disk's
 #                         name (the distro's, as /usr/lib/kw-distro)
 #   serve.mjs             a static server with Range requests (node serve.mjs)
-#   web/unkernel/         unkernel's browser SDK (web.mjs and its chunks)
+#   web/unkernel/         unkernel's browser SDK (web.mjs, its chunks, virgl)
 #   web/xterm/            xterm.js and its fit add-on
 #
 # Serve the deploy folder (node serve.mjs, or any server with Range
@@ -75,14 +75,17 @@ _web = f"{_STAGE}/out/web"
 os.makedirs(f"{_web}/unkernel/_chunks", exist_ok=True)
 os.makedirs(f"{_web}/xterm", exist_ok=True)
 
-# unkernel's browser SDK: web.mjs and its chunks, not its Node entries, its
-# bundled kernel (the page boots vmlinux32.wasm) or the GL and Vulkan
-# renderers (the page asks for neither)
+# unkernel's browser SDK: web.mjs and its chunks and the guest GL renderer
+# (virgl.mjs, virgl.wasm: ?gl=1), not its Node entries, its bundled kernel
+# (the page boots vmlinux32.wasm) or the Vulkan translator (the page does
+# not ask for Vulkan)
 _sdk = f"{_STAGE}/unpack/unkernel/package"
 shutil.copyfile(f"{_sdk}/dist/web.mjs", f"{_web}/unkernel/web.mjs")
 for _c in os.listdir(f"{_sdk}/dist/_chunks"):
     if _c.endswith(".mjs") and _c not in ("node.mjs", "cli-imports.mjs"):
         shutil.copyfile(f"{_sdk}/dist/_chunks/{_c}", f"{_web}/unkernel/_chunks/{_c}")
+for _g in ["virgl.mjs", "virgl.wasm"]:
+    shutil.copyfile(f"{_sdk}/dist/{_g}", f"{_web}/unkernel/{_g}")
 for _l in ["LICENSE", "LICENSE-MIT", "THIRD-PARTY.md"]:
     if os.path.isfile(f"{_sdk}/{_l}"):
         shutil.copyfile(f"{_sdk}/{_l}", f"{_web}/unkernel/{_l}")

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: the network: lo, and eth0 (kwnet, when the host gives one a
+# network) by DHCP with the base's busybox udhcpc (/usr/lib/kw/net), as
+# kw-init did. NetworkManager leaves eth0 and resolv.conf to it
+# (/etc/NetworkManager/conf.d/90-kw.conf).
+
+[Unit]
+Description=unkernel network (DHCP on eth0)
+ConditionPathExists=/usr/lib/kw/net
+After=kw-rc.service
+Wants=network.target
+Before=network.target network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/kw/net
+
+[Install]
+WantedBy=multi-user.target network-online.target

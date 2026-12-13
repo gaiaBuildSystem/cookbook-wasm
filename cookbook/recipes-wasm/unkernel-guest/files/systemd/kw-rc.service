@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: the kw layer's early boot (/usr/lib/kw/rc), which kw-init ran
+# first: cgroup2, devpts and /dev/shm where systemd has not mounted them,
+# the hostname (unkernel when /etc/hostname is empty or localhost),
+# binfmt_misc for WebAssembly (kwwasi), the device modes for the console
+# user, the camera's udev entry, kwhotplug and, with kw.wayland=1, wland's
+# relay. kwhotplug and wland stay in this unit's cgroup.
+
+[Unit]
+Description=unkernel kw layer setup
+DefaultDependencies=no
+ConditionPathExists=/usr/lib/kw/rc
+Conflicts=shutdown.target
+After=systemd-udev-trigger.service
+Before=sysinit.target shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/kw/rc
+
+[Install]
+WantedBy=sysinit.target

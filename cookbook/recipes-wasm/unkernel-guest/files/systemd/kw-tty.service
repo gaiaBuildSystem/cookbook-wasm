@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: the host's terminal sessions and exec() (kwtty serve on vsock
+# port 1022), started once DHCP is done so that programs the host starts
+# find the network. Without a vsock device kwtty sleeps. KillMode=process:
+# a restart keeps the open sessions.
+
+[Unit]
+Description=unkernel host sessions (kwtty)
+ConditionPathExists=/usr/bin/kwbox
+After=kw-net.service
+
+[Service]
+ExecStart=/usr/bin/kwbox tty serve
+Restart=always
+RestartSec=1
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

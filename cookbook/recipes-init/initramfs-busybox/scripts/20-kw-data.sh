@@ -1,11 +1,14 @@
+#!/bin/busybox sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 MicroHobby
 # Based on unkernel's guest/base/initramfs/init, Copyright (C) 2026 Pooya Parsa
 #
-# Sourced by /init. The data disk (ext4 labelled kwdata), if the host
+# A step of Gaia Core's /init (a process of its own). The data disk (ext4 labelled kwdata), if the host
 # attached one, at /data: noatime, commit=1, discard if the device has it,
-# 1 s dirty expiry, its file system grown to the device. Sets $data. Then,
+# 1 s dirty expiry, its file system grown to the device. Sets data=1. Then,
 # with kw.swapfile=, swap on /data/swapfile.
+
+. /kw/lib/boot.sh
 
 if bylabel kwdata; then
 	d=$found
@@ -40,4 +43,6 @@ swap_file() {
 	chmod 600 "$f"
 	mkswap "$f" > /dev/null && swapon -p 10 "$f" || say "kw-swap: cannot swap on $f (kw.swapfile=$1)"
 }
-[ -z "$swapfile" ] || swap_file "$swapfile"
+[ -z "$kw_swapfile" ] || swap_file "$kw_swapfile"
+save
+exit 0

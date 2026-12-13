@@ -71,7 +71,7 @@ Edge (JSPI):
 
 ```sh
 cd /home/$USER/workdir/build-DeimOS-Reference/tmp/wasm/deploy
-node serve.mjs 8080          # Node 18 or later, no packages
+node serve.mjs 8080          # Node 18 or later, no packages; --lan for other machines
 ```
 
 then http://localhost:8080/. The page boots the same separate files as the
@@ -80,12 +80,26 @@ unkernel's browser SDK, and keeps the data disk in the browser's IndexedDB
 (`kwdisk:deimos-v1`), made from `kwdata.kwsparse.gz` on first use.
 The framebuffer (`/dev/fb0`) is the canvas at the top, the console (the
 login shell) the terminal at the bottom. The canvas stays black until a
-guest program draws on it (the kernel has no framebuffer console); click it
-to give the guest the keyboard and mouse (`/dev/input/*`). Parameters:
-`?display=WxH` the framebuffer's size (default 1024x768, `0` none),
-`?wisp=wss://...` a Wisp server for the network (none by default: a
-browser has no host sockets), `?data=0` no data disk, `?append=...`
-another command line, `?mem=MiB`.
+guest program draws on it (the kernel has no framebuffer console) and keeps
+the last picture after the program closes the device, also of one that
+draws once and exits (`ffmpeg -f fbdev`). Click it to give the guest the
+keyboard and the pointer (`/dev/input/*`, while a guest program has them
+open): the absolute pointer where a program opened it (X, libinput), else
+the relative mouse; a finger is a touchscreen on the first and a touchpad
+(drag to move, tap to click) on the second. No on-screen keyboard.
+
+A browser has no sockets, so the guest's network is a Wisp server
+(unkernel's `wispBackend`): `serve.mjs` is one, at `/wisp/`, and opens the
+guest's TCP connections and UDP flows from the machine it runs on. It is a
+proxy for whoever reaches it, so it answers this machine only; `--lan`
+answers others too. No ICMP (no `ping`), and names resolve on the server.
+
+Parameters: `?display=WxH` the display's size (default 1024x768, `0`
+none), `?gpu=0` no virtio-gpu (`/dev/dri/card0`, 2D KMS, on by default with
+a display; its picture replaces the framebuffer's while a program has set a
+mode), `?gl=1` its 3D side (guest OpenGL through virgl on the browser's
+WebGL2), `?wisp=URL` another Wisp server (`0`: no network), `?data=0` no data
+disk, `?append=...` another command line, `?mem=MiB`.
 
 ## How it works
 
@@ -139,14 +153,28 @@ the tree's `kw_defconfig` when bumping the kernel.
   tools and runtime that the initramfs takes) and the data disk template
   (`kernel/build.sh datadisk`). Neither builds nor bundles a kernel.
   `deploy-datadisk.xsh` copies the template to the deploy folder.
-- `deploy.xsh` installs unkernel's `kw-init` in the rootfs as PID 1 (from
-  the unkernel checkout, as unkernel's Debian image has it): the kw layer's
-  early boot, DHCP network, a login shell on the console (`hvc0`) and
-  `kwtty serve` for the host's sessions; `poweroff`, `halt` and `reboot`
-  signal it. systemd does not come up as PID 1 under unkernel, so it is
-  installed only as far as other packages pull it in, and no services
-  start at boot. It also gives the user passwordless `sudo` and the
-  `audio`, `video` and `input` groups.
+- `deploy.xsh` makes the rootfs boot under unkernel with systemd as PID 1
+  (Gaia Core's `systemd` recipe). What unkernel's own `kw-init` does on its
+  Debian image becomes units, from `files/`:
+  - `kw-rc.service`: the kw layer's early boot (`/usr/lib/kw/rc`).
+  - `kw-net.service`: DHCP on `eth0` with busybox `udhcpc`, before
+    `network-online.target`. NetworkManager leaves `eth0` and
+    `resolv.conf` alone (`conf.d/90-kw.conf`), and udev keeps the name
+    `eth0`.
+  - `kw-tty.service`: `kwtty serve`, the host's sessions and the SDK's
+    `exec()`.
+  - `kw-welcome.service`: the welcome line, with the initramfs's
+    safe-mode and update messages.
+  - `kw-console.service`: the console (`hvc0`) logged in as the user
+    through `agetty --autologin`, which gives a logind session.
+    `serial-getty@hvc0` is masked: it waits for `dev-hvc0.device`.
+  - `system-shutdown/kw-data-stop`: leaves `/data` clean before the
+    final `reboot(2)`.
+  - `binfmt.d/kw-x86.conf`: x86_64 and i386 binaries through box64.
+
+  `systemd-timesyncd` and `systemd-time-wait-sync` are masked, because the
+  guest's clock is the host's. `deploy.xsh` also gives the user
+  passwordless `sudo` and the `audio`, `video` and `input` groups.
 - `erofs.xsh` (bundle step) writes `/usr/lib/kw-distro` (`deimos`, from
   `GAIA_DISTRO`, or `UNKERNEL_DISTRO_NAME`) and `/usr/lib/kw-image` (an id
   per build), and makes the erofs image from the rootfs
@@ -154,37 +182,44 @@ the tree's `kw_defconfig` when bumping the kernel.
 
 ### Initramfs: `recipes-init/initramfs-busybox`
 
-Overrides Gaia Core's `initramfs-busybox` (`merge: true`): core's
-`deploy.ts` still builds the tree (`/init` from the highest priority
-`init.sh.template`, which is this recipe's; busybox; `/scripts`) and Gaia
-Core packs it into `initramfs.cpio.gz` (`useInitramfs`). Core's own init
-mounts an ext4 root and `switch_root`s into systemd; under unkernel the
-root is an overlay of the erofs image and the kw layer, which lives in the
-initramfs (`switch_root` would empty it).
+Overrides Gaia Core's `initramfs-busybox` (`merge: true`) without
+replacing its `/init`. Core's `init.sh.template` runs as on every other
+machine: the essential mounts, the kernel command line as variables
+(`kw.root=base` is `$kw_root`), `shell` for a debug shell, each executable
+in `/scripts` as a process of its own, then `exec switch_root /mnt/root
+/sbin/init`. This recipe only supplies the steps, and its `90-root.sh`
+takes the place of core's (an ext4 root by `LABEL=`):
 
-- `init.sh.template` is `/init`: the essential mounts, the kernel command
-  line (`shell` gives a debug shell first), then the steps in `/scripts`,
-  sourced in order in the same shell, then the pivot into the root and the
-  distro's init (`kw-init`, else `/sbin/init`). Without a distro to boot it
-  starts the base shell (busybox init with `files/etc/inittab`).
-- `scripts/`: `10-kw-sysctl.sh` ASLR off (`kw.aslr=1`: on) and swap on zram
-  (`kw.zram=`); `20-kw-data.sh` the data disk at `/data` and a swap file
-  (`kw.swapfile=`); `30-kw-distro.sh` the distro image at `/kw/distro`;
-  `40-kw-overlay.sh` the overlay root at `/mnt`, its changes in
-  `/data/distros/NAME` or in memory, with safe mode.
-- `files/` has the base shell's `/etc/inittab`, `/etc/profile` and
-  `/kw/lib/sysinit`.
-- `kw.xsh` (`afterDeployInitramfsRecipes`, after core's `deploy.ts`) puts
-  `scripts/` in `/scripts` instead of core's `90-root.sh`, adds the base
-  shell (`{{MACHINE}}` replaced), `/kw/layer` and `/dev/console` and
-  `/dev/null`, and replaces core's busybox (Debian's) with unkernel's and
-  its applets as relative links: the kw layer runs them as
-  `/run/kw-lower/bin/*` after the pivot, where links to `/bin/busybox`
-  would point into the distro.
+- `10-kw-sysctl.sh`: ASLR off (`kw.aslr=1`: on), and swap on zram
+  (`kw.zram=`).
+- `20-kw-data.sh`: the data disk (`LABEL=kwdata`) at `/data`, and a swap
+  file (`kw.swapfile=`).
+- `30-kw-distro.sh`: the distro image (`LABEL=kwroot`) at `/kw/distro`.
+- `40-kw-overlay.sh`: the root at `/mnt/root`, an overlay of the kw layer
+  and the image, with its changes in `/data/distros/NAME` or in memory, and
+  safe mode. Without a distro (or `kw.root=base`), the root is the base
+  shell instead: busybox init with `files/base/`.
+- `90-root.sh`: moves into the root what must outlive `switch_root`, which
+  deletes the initramfs's files: `/dev`, `/proc`, `/sys`, `/run` (with
+  `/run/kw-base`, the boot's state), `/data`, and `/kw/lower` as
+  `/run/kw-lower`. That's a read-only tmpfs holding unkernel's busybox,
+  which the kw layer's scripts run as `/run/kw-lower/bin/busybox`, and the
+  kw layer itself, a lower layer of the root.
 
-The header of `init.sh.template` lists what unkernel's kw layer needs from
-the init (`/kw/layer`, `/run/kw-lower`, `/run/kw-base`, the message files,
-the state under `/data/distros`); keep those when changing it.
+The steps share state through `/run/kw-boot.env` and their functions
+through `lib/boot.sh` (`/kw/lib/boot.sh`).
+
+`kw.xsh` (`afterDeployInitramfsRecipes`, after every recipe's
+`initramfsRecipes`) installs the steps, `boot.sh`, the base shell's root
+(`/kw/base`, `{{MACHINE}}` replaced), the kw layer (`/kw/layer`),
+`/dev/console` and `/dev/null`. It replaces core's busybox (Debian's)
+with unkernel's, its applets as relative links. Other recipes' steps and
+programs (`drm-splash`'s `10-splash.sh`, `drmi`) stay. It leaves out the
+`clear` link: core's `/init` makes it, and core's `trap on_error ERR`
+would stop the boot in a debug shell if that `ln` failed.
+
+The header of `90-root.sh` lists what unkernel's kw layer needs from the
+initramfs; keep those when changing it.
 
 ### Web page: `recipes-wasm/deimos-web`
 
@@ -202,9 +237,15 @@ the state under `/data/distros`); keep those when changing it.
 ### What changes from the other machines
 
 - `distro-ref-wasm.json` leaves out the bootloaders (`recipes-bsp`), Gaia
-  Core's `linux` (`linux-wasm` instead), `initramfs-php`, firmware, `systemd`, `fstab` (the overlay root is set up by the
-  initramfs), `resize-helper`, the splash screens and `neofetch` (fastfetch links its
-  name to itself, as on the other machines).
+  Core's `linux` (`linux-wasm` instead), `initramfs-php`, firmware, `fstab` (the overlay root is set up by the
+  initramfs), `resize-helper`, `simple-splash` (`fbi -T 1` needs a VT, and
+  the kernel has none; the other machines leave it out too) and `neofetch`
+  (fastfetch links its name to itself, as on the other machines).
+  `drm-splash` stays: its `drmi` draws through virtio-gpu's KMS
+  (`/dev/dri/card0`, a dumb buffer), which the page shows like the
+  framebuffer, from the initramfs until `drm-splash.service` stops it.
+  Without a GPU (`?gpu=0`, the CLI without one) it finds no card and
+  draws nothing.
 - `recipes-common/userlogin` names the user `user`: unkernel's console and
   its SDK's `exec()` run as the account `user` (`kw.user=NAME` on the
   kernel command line picks another, the CLI's `--user`).

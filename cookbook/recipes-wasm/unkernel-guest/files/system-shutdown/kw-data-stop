@@ -1,0 +1,8 @@
+#!/run/kw-lower/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: systemd-shutdown runs this last, before reboot(2): leave the
+# data disk clean (/data, the root overlay's upper: remounted read-only,
+# or unmounted), as kw-init's shutdown did.
+[ -x /usr/lib/kw/data-stop ] || exit 0
+exec /usr/lib/kw/data-stop

@@ -4,27 +4,36 @@
 # SPDX-License-Identifier: MIT
 
 # Gaia Core's initramfs-busybox, for unkernel. Core's deploy.ts has
-# installed this recipe's init.sh.template as /init (the highest priority
-# recipe path wins), Debian's busybox and core's /scripts; this runs after
-# it (afterDeployInitramfsRecipes) and makes the initramfs boot the distro
+# installed core's /init (init.sh.template: the essential mounts, the
+# kernel command line as variables, the steps in /scripts, each as a
+# process of its own, then "exec switch_root /mnt/root /sbin/init"),
+# Debian's busybox and core's /scripts; other recipes have added theirs
+# (initramfsRecipes: drm-splash). This runs after them
+# (afterDeployInitramfsRecipes) and makes the initramfs boot the distro
 # image under unkernel:
 #
-#   /scripts                this recipe's scripts/ (the steps /init sources)
-#                           instead of core's 90-root.sh (an ext4 root by
-#                           LABEL=, which /init does not use)
+#   /scripts/               this recipe's steps (scripts/): 10-kw-sysctl.sh,
+#                           20-kw-data.sh, 30-kw-distro.sh,
+#                           40-kw-overlay.sh, and 90-root.sh in place of
+#                           core's (an ext4 root by LABEL=); other
+#                           recipes' steps stay
+#   /kw/lib/boot.sh         what the steps share (lib/boot.sh)
 #   /bin/busybox, /bin/*    unkernel's static busybox and its applets as
-#                           relative links: the kw layer's scripts run them
-#                           as /run/kw-lower/bin/* after the pivot, where
-#                           busybox --install's links to /bin/busybox would
-#                           point into the distro
+#                           relative links, instead of core's busybox: the
+#                           kw layer's scripts run them as
+#                           /run/kw-lower/bin/* after the switch. Other
+#                           recipes' programs in /bin stay. No clear link:
+#                           core's /init makes it, and its ERR trap would
+#                           stop the boot in a debug shell if that failed
 #   /kw/layer/              unkernel's kw layer, the top layer of the root:
 #                           the guest tools (kwbox: kwtty, kw9p, kwvsock,
 #                           ...), the runtime a distro's init calls
 #                           (/usr/lib/kw: rc, net, welcome, shutdown,
 #                           data-stop), kw-overlay, guest Vulkan's and
 #                           VA-API's drivers
-#   /etc, /kw/lib/sysinit   the base shell (files/), for a boot without a
-#                           distro
+#   /kw/base/               the base shell's root, for a boot without a
+#                           distro (files/base/: busybox init's inittab,
+#                           the profile, sysinit)
 #
 # busybox and the kw layer come from unkernel's base, which the
 # unkernel-guest recipe builds (unkernel-build/initramfs/base-root). The
@@ -69,35 +78,40 @@ def install(src, dest, mode):
     sudo -k chmod @(mode) @(dest)
 
 
-# /init's steps instead of core's
-sudo -k sh -c @(f'rm -f "{_I}"/scripts/*')
+# the steps: this recipe's, with its 90-root.sh in place of core's; the
+# other recipes' steps (drm-splash's 10-splash.sh) stay
 for _s in sorted(os.listdir(f"{_path}/scripts")):
     install(f"{_path}/scripts/{_s}", f"{_I}/scripts/{_s}", "755")
+sudo -k mkdir -p @(f"{_I}/kw/lib")
+install(f"{_path}/lib/boot.sh", f"{_I}/kw/lib/boot.sh", "644")
 
-# unkernel's busybox with its applets, and the kw layer
-sudo -k rm -rf @(f"{_I}/bin") @(f"{_I}/kw/layer")
-sudo -k mkdir -p @(f"{_I}/bin") @(f"{_I}/kw")
+# unkernel's busybox with its applets instead of core's busybox, and the kw
+# layer; the other recipes' programs in /bin (drm-splash's drmi, drmset)
+# stay, unless an applet has their name
+sudo -k rm -rf @(f"{_I}/bin/busybox") @(f"{_I}/kw/layer") @(f"{_I}/kw/base")
+sudo -k sh -c @(f'cd "{_BASE_ROOT}/bin" && for f in *; do rm -rf "{_I}/bin/$f"; done')
+sudo -k mkdir -p @(f"{_I}/bin")
 sudo -k cp -a --no-preserve=ownership @(f"{_BASE_ROOT}/bin/.") @(f"{_I}/bin/")
+sudo -k rm -f @(f"{_I}/bin/clear")
 sudo -k cp -a --no-preserve=ownership @(f"{_BASE_ROOT}/kw/layer") @(f"{_I}/kw/layer")
 
-# the directories /init uses, and the base shell's links into the kw layer
-for _d in ["kw/distro", "kw/tmp", "kw/lib", "data", "mnt", "root", "etc",
-           "usr/bin", "usr/sbin", "usr/lib", "dev", "proc", "sys", "run", "tmp"]:
-    sudo -k mkdir -p @(f"{_I}/{_d}")
-sudo -k rm -rf @(f"{_I}/usr/bin/kwbox") @(f"{_I}/usr/sbin/kw-overlay") @(f"{_I}/usr/lib/kw")
-sudo -k ln -s /kw/layer/usr/bin/kwbox @(f"{_I}/usr/bin/kwbox")
-sudo -k ln -s /kw/layer/usr/sbin/kw-overlay @(f"{_I}/usr/sbin/kw-overlay")
-sudo -k ln -s /kw/layer/usr/lib/kw @(f"{_I}/usr/lib/kw")
-
-# the base shell
-install(f"{_path}/files/etc/inittab", f"{_I}/etc/inittab", "644")
-install(f"{_path}/files/etc/profile", f"{_I}/etc/profile", "644")
-install(f"{_path}/files/kw/lib/sysinit", f"{_I}/kw/lib/sysinit", "755")
+# the base shell's root (its bin/ is /bin, copied at boot)
+_B = f"{_I}/kw/base"
+for _d in ["etc", "kw/lib", "sbin", "root", "data", "dev", "proc", "sys", "run", "tmp"]:
+    sudo -k mkdir -p @(f"{_B}/{_d}")
+sudo -k ln -s ../bin/busybox @(f"{_B}/sbin/init")
+install(f"{_path}/files/base/etc/inittab", f"{_B}/etc/inittab", "644")
+install(f"{_path}/files/base/etc/profile", f"{_B}/etc/profile", "644")
+install(f"{_path}/files/base/kw/lib/sysinit", f"{_B}/kw/lib/sysinit", "755")
 _passwd = "root:x:0:0:root:/root:/bin/sh\n"
 _group = "root:x:0:\ntty:x:5:\n"
-echo -n @(_passwd) | sudo -k tee @(f"{_I}/etc/passwd") > /dev/null
-echo -n @(_group) | sudo -k tee @(f"{_I}/etc/group") > /dev/null
-echo hvc0 | sudo -k tee @(f"{_I}/etc/securetty") > /dev/null
+echo -n @(_passwd) | sudo -k tee @(f"{_B}/etc/passwd") > /dev/null
+echo -n @(_group) | sudo -k tee @(f"{_B}/etc/group") > /dev/null
+echo hvc0 | sudo -k tee @(f"{_B}/etc/securetty") > /dev/null
+
+# the directories the steps use
+for _d in ["kw/distro", "kw/lower", "kw/tmp", "data", "mnt/root", "dev", "proc", "sys", "run", "tmp"]:
+    sudo -k mkdir -p @(f"{_I}/{_d}")
 
 # device nodes the kernel needs before /init mounts devtmpfs
 sudo -k rm -f @(f"{_I}/dev/console") @(f"{_I}/dev/null")
@@ -105,7 +119,7 @@ sudo -k mknod -m 600 @(f"{_I}/dev/console") c 5 1
 sudo -k mknod -m 666 @(f"{_I}/dev/null") c 1 3
 
 sudo -k chown -R 0:0 @(_I)
-sudo -k chmod 1777 @(f"{_I}/tmp")
-sudo -k chmod 700 @(f"{_I}/root")
+sudo -k chmod 1777 @(f"{_I}/tmp") @(f"{_B}/tmp")
+sudo -k chmod 700 @(f"{_B}/root")
 
 print("unkernel's kw layer added to the initramfs", color=Color.WHITE, bg_color=BgColor.GREEN)

@@ -7,14 +7,21 @@
 // browser's IndexedDB, made from the data disk template on first use.
 //
 // The framebuffer (kwfb, /dev/fb0) is the canvas at the top: black until a
-// guest program draws on it (the kernel has no framebuffer console). Click
+// guest program draws on it (the kernel has no framebuffer console); it
+// keeps the last picture after the program closes the device. Click
 // it to give the guest the keyboard and the mouse (kwinput: /dev/input/*,
 // while a guest program has them open). The console (hvc0, the login
 // shell) is the terminal at the bottom.
 //
 // URL parameters:
-//   ?display=WxH      the framebuffer's size (default 1024x768); 0: none
-//   ?wisp=wss://...   a Wisp server for the guest's network (default: none)
+//   ?display=WxH      the display's size (default 1024x768); 0: none
+//   ?gpu=0            no virtio-gpu (/dev/dri/card0, 2D KMS; on by default
+//                     with a display: its picture replaces kwfb's while a
+//                     program has set a mode)
+//   ?gl=1             the GPU's 3D side: guest OpenGL through virgl on this
+//                     browser's WebGL2 (web/unkernel/virgl.*)
+//   ?wisp=URL         the Wisp server for the guest's network (default: this
+//                     page's server, serve.mjs, at /wisp/); 0: no network
 //   ?data=0           no data disk: the root's changes stay in memory
 //   ?append=...       the kernel command line instead of deimos-web.json's
 //   ?mem=MiB          the guest's memory (default: the SDK's for this device)
@@ -75,10 +82,56 @@ function showFrames (vm) {
             }
             ctx.putImageData(new ImageData(f.data, f.width, f.height), 0, 0);
         }
-        note.hidden = !!f;
+        // the last picture stays when the program closes the device
+        if (f) note.hidden = true;
         requestAnimationFrame(draw);
     };
     requestAnimationFrame(draw);
+}
+
+// The last picture of a program that draws once and exits (ffmpeg -f fbdev,
+// cat > /dev/fb0): kwfb drops the display at the last close, which can come
+// before the next animation frame reads it. The kernel reports the close
+// (wasm_driver_fb_attach(NULL), the SDK's onDisplay(null), synchronously)
+// before it frees the pixels, so they are still at kwfb's address then:
+// copy them onto the canvas. Needs the kernel on this thread (vm.kernel).
+const fb = { vm: null, addr: 0, mode: null };
+
+const FOURCC_ARGB8888 = 0x34325241;   // "AR24": kwfb.alpha=1; else XRGB8888 "XR24"
+
+function onDisplayChange (mode) {
+    const display = fb.vm?.kernel?.display;
+    if (mode) {
+        // kwfb's pixels (0 while a virtio-gpu scanout is shown instead)
+        fb.addr = display?.addr ?? 0;
+        fb.mode = fb.addr ? mode : null;
+        return;
+    }
+    if (fb.addr && fb.mode && fb.vm?.kernel?.memory) {
+        const { width, height, stride, format } = fb.mode;
+        const src = new Uint8Array(fb.vm.kernel.memory.buffer, fb.addr, stride * height);
+        const rgba = new Uint8ClampedArray(width * height * 4);
+        const alpha = format === FOURCC_ARGB8888;
+        for (let y = 0; y < height; y++) {
+            let s = y * stride;
+            let d = y * width * 4;
+            for (let x = 0; x < width; x++, s += 4, d += 4) {
+                // little endian B, G, R, X (or A)
+                rgba[d] = src[s + 2];
+                rgba[d + 1] = src[s + 1];
+                rgba[d + 2] = src[s];
+                rgba[d + 3] = alpha ? src[s + 3] : 255;
+            }
+        }
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+        }
+        ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
+        note.hidden = true;
+    }
+    fb.addr = 0;
+    fb.mode = null;
 }
 
 // keyboard and mouse to the guest's evdev devices while the canvas has focus
@@ -93,23 +146,63 @@ function forwardInput (vm) {
     };
     canvas.addEventListener("keydown", (e) => key(e, true));
     canvas.addEventListener("keyup", (e) => key(e, false));
-    canvas.addEventListener("pointermove", (e) => {
-        if (ev.tabletOpen) {
-            const r = canvas.getBoundingClientRect();
-            ev.moveTo((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-        } else if (ev.mouseOpen) {
-            ev.move(e.movementX, e.movementY);
-        }
-    });
-    const button = (e, down) => {
+    // The pointer: the tablet (absolute) where a program has it open (X,
+    // libinput), else the relative mouse. A finger on the tablet is direct
+    // (touch to point and press); on the relative mouse it is a touchpad
+    // (drag to move, tap to click). Captured, so a drag that leaves the
+    // canvas still ends in it.
+    const at = (e) => {
+        const r = canvas.getBoundingClientRect();
+        return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+    };
+    const last = new Map();      // pointerId -> { x, y, t, sx, sy, moved }
+    const press = (b, down) => (ev.tabletOpen ? ev.tabletButton(b, down) : ev.button(b, down));
+
+    canvas.addEventListener("pointerdown", (e) => {
+        canvas.focus();
+        canvas.setPointerCapture(e.pointerId);
+        last.set(e.pointerId, { x: e.clientX, y: e.clientY, t: e.timeStamp, sx: e.clientX, sy: e.clientY });
         const b = domButtonToLinux(e.button);
         if (b === undefined) return;
-        if (down) canvas.focus();
-        if (ev.tabletOpen) ev.tabletButton(b, down);
-        else ev.button(b, down);
+        if (ev.tabletOpen) {
+            ev.moveTo(...at(e));
+            ev.tabletButton(b, true);
+        } else if (e.pointerType !== "touch") {
+            ev.button(b, true);
+        }
+        e.preventDefault();
+    });
+    canvas.addEventListener("pointermove", (e) => {
+        const p = last.get(e.pointerId);
+        if (ev.tabletOpen) {
+            ev.moveTo(...at(e));
+        } else if (ev.mouseOpen) {
+            // the change since the last event (movementX is not there for every touch)
+            const dx = p ? e.clientX - p.x : e.movementX;
+            const dy = p ? e.clientY - p.y : e.movementY;
+            if (dx || dy) ev.move(dx, dy);
+        }
+        if (p) {
+            p.x = e.clientX;
+            p.y = e.clientY;
+        }
+    });
+    const up = (e, cancelled) => {
+        const p = last.get(e.pointerId);
+        last.delete(e.pointerId);
+        const b = domButtonToLinux(e.button);
+        if (b === undefined) return;
+        if (ev.tabletOpen || e.pointerType !== "touch") {
+            press(b, false);
+        } else if (!cancelled && p && e.timeStamp - p.t < 300 &&
+                   Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 10) {
+            // a tap on the touchpad: a click
+            ev.button(b, true);
+            ev.button(b, false);
+        }
     };
-    canvas.addEventListener("pointerdown", (e) => button(e, true));
-    canvas.addEventListener("pointerup", (e) => button(e, false));
+    canvas.addEventListener("pointerup", (e) => up(e, false));
+    canvas.addEventListener("pointercancel", (e) => up(e, true));
     canvas.addEventListener("wheel", (e) => {
         if (!e.deltaY) return;
         e.preventDefault();
@@ -128,7 +221,27 @@ async function boot () {
         return;
     }
 
-    const cfg = await (await fetch(here("deimos-web.json"))).json();
+    const cfgRes = await fetch(here("deimos-web.json"));
+    if (!cfgRes.ok) {
+        say(`deimos-web.json: HTTP ${cfgRes.status}`, true);
+        return;
+    }
+    const cfg = await cfgRes.json();
+
+    // every file it boots must be there (and the image readable in ranges)
+    say("Checking the files ...");
+    const missing = [];
+    for (const k of ["kernel", "initrd", "distro", "datadisk"]) {
+        const r = await fetch(here(cfg[k]), { method: "HEAD" }).catch(() => null);
+        if (!r?.ok) missing.push(`${cfg[k]} (${r ? `HTTP ${r.status}` : "no response"})`);
+        else if (k === "distro" && r.headers.get("accept-ranges") !== "bytes") {
+            missing.push(`${cfg[k]} (the server does not answer Range requests)`);
+        }
+    }
+    if (missing.length) {
+        say(`Cannot boot, missing next to this page: ${missing.join(", ")}`, true);
+        return;
+    }
 
     // the data disk: IndexedDB "kwdisk:<name>-v1", its own, not unkernel's page's
     const disks = [];
@@ -140,9 +253,12 @@ async function boot () {
         disks.push(data);
     }
 
-    const wisp = params.get("wisp");
+    // the network: a Wisp server, by default this page's own (serve.mjs)
+    const wispParam = params.get("wisp");
+    const wisp = wispParam === "0" ? null
+        : wispParam || `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/wisp/`;
     const mem = Number(params.get("mem")) || undefined;
-    const running = wisp ? "Running" : "Running, without network (?wisp=wss://... adds one)";
+    const running = wisp ? "Running" : "Running, without network";
 
     say("Booting ...");
     const vm = await createKernel({
@@ -154,13 +270,19 @@ async function boot () {
         net: wisp ? wispBackend(wisp) : undefined,
         memoryMiB: mem,
         display: size ?? false,
-        onDisplay: (mode) => say(mode ? `${running}; display ${mode.width}x${mode.height}` : running),
+        gpu: !!size && params.get("gpu") !== "0",
+        gl: !!size && params.get("gpu") !== "0" && params.get("gl") === "1",
+        onDisplay: (mode) => {
+            onDisplayChange(mode);
+            say(mode ? `${running}; display ${mode.width}x${mode.height}` : running);
+        },
         consoleSize: { cols: term.cols, rows: term.rows },
         onOutput: (bytes) => term.write(bytes),
         onProgress: (p) => say(`Booting: ${p.stage} ...`),
         log: (m) => console.log(m),
     });
 
+    fb.vm = vm;
     say(running);
     term.onData((d) => vm.write(d));
     addEventListener("resize", () => {

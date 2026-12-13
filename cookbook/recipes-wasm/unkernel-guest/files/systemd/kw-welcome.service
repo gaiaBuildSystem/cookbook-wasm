@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: the welcome line and what the initramfs has to say (safe mode,
+# a discarded overlay, an image update: /run/kw-overlay.msg and .note) on
+# the console, before the login.
+
+[Unit]
+Description=unkernel welcome
+ConditionPathExists=/usr/lib/kw/welcome
+After=kw-rc.service
+Before=kw-console.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/kw/welcome
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

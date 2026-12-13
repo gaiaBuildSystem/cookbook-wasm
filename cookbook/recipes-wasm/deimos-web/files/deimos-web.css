@@ -64,6 +64,8 @@ main {
     background: #000;
     outline: 1px solid #2a2a33;
     image-rendering: pixelated;
+    /* fingers are the guest's pointer, not the page's scroll and zoom */
+    touch-action: none;
 }
 
 #display:focus {
