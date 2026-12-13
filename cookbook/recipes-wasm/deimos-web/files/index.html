@@ -10,9 +10,8 @@
     <link rel="stylesheet" href="deimos-web.css">
 </head>
 <body>
-    <header>
+    <header class="glass">
         <div class="brand">
-            <span class="mark" aria-hidden="true"></span>
             <span id="title">{{TITLE}}</span>
             <span class="sub">on unkernel</span>
         </div>
@@ -34,12 +33,13 @@
     </header>
     <main>
         <div id="loader" role="status" aria-live="polite">
-            <div class="loader-card">
+            <div class="loader-card glass">
                 <div class="loader-logo">
-                    <img src="gaia-logo.png" alt="Gaia" width="128" height="128">
+                    <img src="gaia-logo.png" alt="Gaia" width="76" height="76">
                 </div>
                 <div class="loader-title">{{TITLE}}</div>
                 <div class="loader-sub">built with Gaia &middot; running on unkernel</div>
+                <div class="loader-line"></div>
                 <ol id="loader-steps">
                     <li data-step="files"><i></i><span>Checking the files</span><em></em></li>
                     <li data-step="disk"><i></i><span>Data disk</span><em></em></li>
@@ -51,14 +51,14 @@
                 <div id="loader-error" hidden></div>
             </div>
         </div>
-        <section id="screen" class="panel">
+        <section id="screen" class="panel glass">
             <div class="panel-bar"><span>Display</span><span id="screen-info" class="dim"></span></div>
             <div class="screen-body">
                 <canvas id="display" tabindex="0" width="1024" height="768"></canvas>
                 <div id="display-note">Nothing on the display yet</div>
             </div>
         </section>
-        <section id="console" class="panel">
+        <section id="console" class="panel glass">
             <div class="panel-bar"><span>Console</span><span class="dim">hvc0</span></div>
             <div class="term-body">
                 <div id="terminal"></div>
