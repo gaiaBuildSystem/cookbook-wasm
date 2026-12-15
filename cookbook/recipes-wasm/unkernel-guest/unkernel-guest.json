@@ -7,7 +7,7 @@
     ],
     "env": {
         "UNKERNEL_DISTRO_NAME": "",
-        "UNKERNEL_EROFS_OPTS": "-zlz4hc -C131072"
+        "UNKERNEL_EROFS_OPTS": "-zzstd,level=15 -C131072 -Efragments"
     },
     "buildDependencies": [
         "kwemu"

@@ -14,7 +14,11 @@
 #                        image was updated
 #
 # UNKERNEL_DISTRO_NAME names it (default: GAIA_DISTRO, "deimos");
-# UNKERNEL_EROFS_OPTS are mkfs.erofs's compression options.
+# UNKERNEL_EROFS_OPTS are mkfs.erofs's compression options (default, in
+# unkernel-guest.json, unkernel's own: zstd level 15, 128 KiB physical
+# clusters, fragments; not lz4, which this kernel decompresses into one
+# contiguous buffer per extent, up to megabytes, and a guest with its
+# memory fragmented gets ENOMEM there).
 #
 # UNKERNEL_EROFS_SOURCE says what the image holds: "rootfs" (the default,
 # the rootfs above) or "ota", the root partition of an OTA distro's OTA

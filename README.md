@@ -256,7 +256,9 @@ runs on one CPU.
 - `erofs.xsh` (bundle step) writes `/usr/lib/kw-distro` (`deimos`, from
   `GAIA_DISTRO`, or `UNKERNEL_DISTRO_NAME`) and `/usr/lib/kw-image` (an id
   per build), and makes the erofs image (`UNKERNEL_EROFS_OPTS`, default
-  `-zlz4hc -C131072`) from what `UNKERNEL_EROFS_SOURCE` names: `rootfs`
+  `-zzstd,level=15 -C131072 -Efragments`, unkernel's own: lz4 needs a
+  contiguous buffer as large as an extent in this kernel, which a busy
+  guest cannot always get) from what `UNKERNEL_EROFS_SOURCE` names: `rootfs`
   (the default) or `ota`, the root partition of an OTA distro's OTA disk
   image, the OSTree sysroot (cookbook-phobos's `ostree` recipe makes it in
   its bundle step, before this one, and leaves it mounted at
