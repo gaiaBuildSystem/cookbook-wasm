@@ -4,7 +4,10 @@
 // Boot the distro in this page with unkernel's browser SDK: the kernel,
 // the initramfs and the distro image as separate files next to this page
 // (deimos-web.json names them), and the persistent data disk in this
-// browser's IndexedDB, made from the data disk template on first use.
+// browser's OPFS (the directory kwdisk/<name>-v1 of this origin's private
+// file system), made from the data disk template on first use. Without
+// OPFS (plain http other than localhost, a private window) the SDK runs it
+// in memory and says why.
 //
 // The framebuffer (kwfb, /dev/fb0) is the canvas at the top: black until a
 // guest program draws on it (the kernel has no framebuffer console); it
@@ -45,7 +48,8 @@
 // does).
 
 import {
-    checkSupport, createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, resetDataDisk,
+    checkSupport, createKernel, dataDiskInfo, domButtonToLinux, domCodeToLinux, opfsBlocker,
+    resetDataDisk,
 } from "./web/unkernel/web.mjs";
 
 const status = document.getElementById("status");
@@ -591,8 +595,8 @@ async function keptDistro (url, head) {
 // opens the disks: the item marks it in sessionStorage, then reloads.
 // "base": the kept root file system (the Cache API), downloaded again;
 // the data disk is synced first, so the user's changes stay. "storage":
-// the data disk (IndexedDB kwdisk:<name>-v1), made again from its
-// template: the user's changes, the root's overlay among them, are gone.
+// the data disk (OPFS kwdisk/<name>-v1), made again from its template:
+// the user's changes, the root's overlay among them, are gone.
 
 const CLEAN_KEY = "deimos-clean";
 let config = null;
@@ -606,7 +610,7 @@ async function cleanPending (name) {
         await caches.delete(DISTRO_CACHE);
     } else if (what === "storage") {
         say("Deleting the data disk ...");
-        await resetDataDisk({ name });
+        if (!opfsBlocker()) await resetDataDisk({ name, backend: "opfs" });
     }
 }
 
@@ -694,7 +698,7 @@ const CLEAN = {
             show("base", res ? Number((await res.blob()).size) : 0);
         } catch { show("base", 0); }
         try {
-            const info = config && await dataDiskInfo({ name: config.name });
+            const info = config && await dataDiskInfo({ name: config.name, backend: "opfs", bytes: true });
             show("storage", info?.exists ? info.bytes : 0);
         } catch { show("storage", 0); }
     }
@@ -805,9 +809,10 @@ async function boot () {
     const distroReady = prepareDistro(here(cfg.distro).href, heads.distro);
     distroReady.catch(() => {});   // reported where it is awaited
 
-    // the data disk: IndexedDB "kwdisk:<name>-v1", its own, not unkernel's
-    // page's; a spec the kernel's worker opens (whether it is kept is
-    // known once the kernel started: vm.disks, below)
+    // the data disk: OPFS "kwdisk/<name>-v1", its own, not unkernel's page's;
+    // a spec the kernel's worker opens (an OPFS disk runs only there: its
+    // synchronous file handles); whether it is kept is known once the
+    // kernel started: vm.disks, below
     const info = { disk: "", net: "" };
     const disks = [];
     if (params.get("data") !== "0") {
@@ -815,7 +820,7 @@ async function boot () {
         loader.step("disk", "active", "template");
         leds.disk.set("wait", "opening");
         const template = new Uint8Array(await (await fetch(here(cfg.datadisk))).arrayBuffer());
-        disks.push({ kind: "data", template, name: cfg.name });
+        disks.push({ kind: "data", template, name: cfg.name, backend: "opfs" });
         loader.step("disk", "done", "ready");
     } else {
         info.disk = "no data disk (?data=0): changes are lost on reload";
@@ -909,7 +914,7 @@ async function boot () {
             info.disk = `data disk ${data.notice}: changes are lost on reload`;
             leds.disk.set("wait", "memory", info.disk);
         } else if (data) {
-            info.disk = `data disk saved in this browser (IndexedDB kwdisk:${cfg.name}-v1)`;
+            info.disk = `data disk saved in this browser (OPFS kwdisk/${cfg.name}-v1)`;
             leds.disk.set("ok", "saved", info.disk);
         }
         const st = vm.stats();
