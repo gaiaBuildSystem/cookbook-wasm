@@ -1,5 +1,12 @@
 # Cookbook Wasm
 
+<p align="center">
+    <img
+        src=".assets/cover.png"
+        alt="Cookbook Wasm Logo"
+        width="400" />
+</p>
+
 Recipes to build DeimOS for WebAssembly with the Gaia project. The kernel
 is Linux with `arch/wasm` from [unkernel](https://github.com/pithings/unkernel),
 compiled to a single wasm module that runs in Node 24 or a browser with
