@@ -15,6 +15,9 @@
     "hostDeps": [
         "erofs-utils"
     ],
+    "targetDeps": [
+        "socat"
+    ],
     "buildRecipes": [
         "build.xsh"
     ],

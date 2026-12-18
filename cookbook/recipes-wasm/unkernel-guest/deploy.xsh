@@ -110,7 +110,7 @@ for _f in ["usr/local/sbin/kw-init", "usr/local/sbin/poweroff",
            "usr/local/sbin/halt", "usr/local/sbin/reboot"]:
     sudo -k rm -f @(f"{_R}/{_f}")
 
-_units = ["kw-rc.service", "kw-net.service", "kw-tty.service", "kw-welcome.service"]
+_units = ["kw-rc.service", "kw-net.service", "kw-tty.service", "kw-welcome.service", "kw-reach.service"]
 for _u in _units:
     sudo -k install -m 644 @(f"{_FILES}/systemd/{_u}") @(f"{_R}/usr/lib/systemd/system/{_u}")
 
@@ -122,6 +122,9 @@ _units.append("kw-console.service")
 
 # the welcome line, without the platform's name in it (kw-welcome.service)
 sudo -k install -D -m 755 @(f"{_FILES}/libexec/kw-welcome") @(f"{_R}/usr/libexec/kw-welcome")
+# sshd from a port of the Wisp server, and aqui's beacon to it (serve.mjs)
+sudo -k install -D -m 755 @(f"{_FILES}/libexec/kw-reach") @(f"{_R}/usr/libexec/kw-reach")
+sudo -k install -D -m 644 @(f"{_FILES}/systemd/aqui.service.d/90-kw.conf") @(f"{_R}/usr/lib/systemd/system/aqui.service.d/90-kw.conf")
 sudo -k install -D -m 755 @(f"{_FILES}/system-shutdown/kw-data-stop") @(f"{_R}/usr/lib/systemd/system-shutdown/kw-data-stop")
 sudo -k install -D -m 644 @(f"{_FILES}/binfmt.d/kw-x86.conf") @(f"{_R}/usr/lib/binfmt.d/kw-x86.conf")
 sudo -k install -D -m 644 @(f"{_FILES}/NetworkManager/90-kw.conf") @(f"{_R}/etc/NetworkManager/conf.d/90-kw.conf")

@@ -75,6 +75,14 @@ node /home/$USER/workdir/build-DeimOS-Reference/tmp/wasm/deploy/web-assets/serve
 # Node 18 or later, no packages; --lan for other machines
 ```
 
+For other machines, serve HTTPS: `--cert=FILE --key=FILE` (PEM, e.g.
+Let's Encrypt's `fullchain.pem` and `privkey.pem`). Only a secure page
+(HTTPS, or `localhost`) gets shared memory and OPFS, so over plain HTTP the
+kernel runs on one CPU and the data disk only in memory. `kill -HUP` the
+server after a renewal: it reads the two files again without a restart.
+Put the TLS in `serve.mjs` itself, not in a reverse proxy (see the aqui
+notes below).
+
 then http://localhost:8080/. The page boots the same separate files as the
 CLI (`vmlinux32-smp.wasm`, or `vmlinux32.wasm` for one CPU,
 `initramfs.cpio.gz`, the `.erofs` image) with unkernel's browser SDK, and
@@ -165,6 +173,39 @@ A browser has no sockets, so the guest's network is a Wisp server
 guest's TCP connections and UDP flows from the machine it runs on. It is a
 proxy for whoever reaches it, so it answers this machine only; `--lan`
 answers others too. No ICMP (no `ping`), and names resolve on the server.
+
+Nothing can connect to a browser tab, and unkernel drops broadcasts, so
+the guest's aqui beacon and sshd go through `serve.mjs` too. It answers
+the name `aqui.internal` itself:
+
+- The aqui beacon goes to it: the image sets
+  `AQUI_TARGET=aqui.internal` in a drop-in.
+- `kw-reach.service` keeps a connection open to it. `serve.mjs` then
+  listens on a port from `--ports` (default `2200-2299`) for that guest,
+  and joins each connection made to that port to the guest's sshd.
+- `GET /aqui` lists the running guests as
+  `[{"hostname", "model", "host", "port", "seen"}]`, and
+  `ssh -p PORT USER@HOST` reaches one.
+
+Those ports listen on the server's own machine only, unless you pass
+`--lan`. On a cloud server (EC2) run it with `--lan` and open the HTTP
+port and the `--ports` range in the security group.
+
+A tab is reachable only from the address its page connected from: its
+browser's public address, usually the whole LAN behind its NAT, as aqui
+works on a board. A connection to the tab's port from any other address
+is refused, and that address's `GET /aqui` doesn't list the tab. Some
+limits:
+
+- Everyone behind the same NAT shares that address (an office, a café,
+  carrier-grade NAT), and can reach the tab's sshd. Don't keep the image
+  user's default password.
+- If the browser reached the server over IPv6 and `ssh` uses IPv4 (or the
+  other way round), the addresses differ, so connect over the same
+  protocol.
+- `serve.mjs` must take the connections itself. Behind a reverse proxy
+  every page would have the proxy's address, so nothing would be
+  reachable.
 
 Parameters: `?display=WxH` the display's size (default 1280x720, `0`
 none), `?gpu=0` no virtio-gpu (`/dev/dri/card0`, 2D KMS, on by default with

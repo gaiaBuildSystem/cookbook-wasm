@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: this guest's sshd reached from a port of the Wisp server
+# (serve.mjs, deimos-web; GET /aqui lists the port), by /usr/libexec/kw-reach.
+# KW_REACH_PORT: another port of the guest, with a drop-in.
+
+[Unit]
+Description=Reach sshd from the Wisp server
+ConditionPathExists=/usr/sbin/sshd
+After=kw-net.service network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=KW_REACH_PORT=22
+ExecStart=/usr/libexec/kw-reach
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

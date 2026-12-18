@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (c) 2026 MicroHobby
+# unkernel: this guest's sshd from a port of the Wisp server (kw-reach.service).
+# A browser tab can open connections but not take them, so this keeps one
+# open to serve.mjs (deimos-web), which listens on a port for this guest:
+#
+#   aqui.internal:9999  the control connection: the server writes
+#                       "PORT n" (the port it listens on for this guest),
+#                       then "OPEN" for each connection made to that port
+#   aqui.internal:9998  this script's answer to an OPEN, joined to the
+#                       guest's KW_REACH_PORT (default 22, sshd)
+#
+# aqui.internal is no host: serve.mjs answers the name itself. With another
+# Wisp server, or no network, the connection fails and systemd tries again.
+
+KW_REACH_HOST=${KW_REACH_HOST:-aqui.internal}
+KW_REACH_PORT=${KW_REACH_PORT:-22}
+
+# both go into socat addresses, whose options are comma separated
+[[ "${KW_REACH_HOST}" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "E: KW_REACH_HOST must be a host name" && exit 1; }
+[[ "${KW_REACH_PORT}" =~ ^[0-9]+$ ]] || { echo "E: KW_REACH_PORT must be numeric" && exit 1; }
+
+SOCAT=$(command -v socat) || { echo "E: You must have socat" && exit 1; }
+
+exec 3<>"/dev/tcp/${KW_REACH_HOST}/9999" || exit 1
+
+while read -r verb arg <&3; do
+    case "${verb}" in
+        PORT)
+            [[ "${arg}" =~ ^[0-9]+$ ]] && \
+                echo "port ${KW_REACH_PORT} reachable at port ${arg} of the Wisp server"
+            ;;
+        OPEN)
+            "${SOCAT}" "TCP:${KW_REACH_HOST}:9998" "TCP:127.0.0.1:${KW_REACH_PORT}" &
+            ;;
+    esac
+done
+
+echo "the Wisp server closed the connection"
+exit 1
