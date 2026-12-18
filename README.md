@@ -174,6 +174,25 @@ guest's TCP connections and UDP flows from the machine it runs on. It is a
 proxy for whoever reaches it, so it answers this machine only; `--lan`
 answers others too. No ICMP (no `ping`), and names resolve on the server.
 
+With `--lan` the guests reach the internet only. Wisp connections to the
+server itself (loopback and its own addresses), private networks (RFC 1918,
+CGNAT, IPv6 ULA), link-local (169.254.0.0/16, where a cloud's metadata
+service hands out the machine's credentials), multicast and TCP port 25
+are refused (Wisp close reason 0x48). Names are checked as they resolve,
+and the connection goes to the address that was checked. `--allow-private`
+lifts this, for a LAN of your own; without `--lan` nothing is refused.
+
+Also with `--lan`, per client address: at most `--tabs` WebSockets
+(default 4; another gets HTTP 429), 64 streams on each (another is closed
+with 0x49), and `--rate` KiB/s each way on the connections out (default
+1024, `0` no limit; a guest that sends past its Wisp credit is closed with
+0x49). Connections into a guest (`ssh`, deploys) are not limited. Always, a
+WebSocket from a page of another site is refused (its `Origin` isn't this
+server's), so no site can use its visitors' browsers to reach this
+server's network. A client that isn't a browser sends no `Origin` and is
+let in: anyone can still use `/wisp/` to reach the internet, within the
+limits.
+
 Nothing can connect to a browser tab, and unkernel drops broadcasts, so
 the guest's aqui beacon and sshd go through `serve.mjs` too. It answers
 the name `aqui.internal` itself:

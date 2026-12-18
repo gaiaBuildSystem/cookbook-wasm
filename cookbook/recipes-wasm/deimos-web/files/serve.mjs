@@ -8,6 +8,7 @@
 // or later, no packages):
 //
 //   node serve.mjs [port] [--lan] [--ports=FIRST-LAST] [--cert=FILE --key=FILE]
+//                  [--allow-private] [--tabs=N] [--rate=KIB]
 //
 // (default 8080) then open http://localhost:PORT/
 //
@@ -33,7 +34,15 @@
 // machine. That makes it a proxy for whoever can reach it, so it answers
 // this machine only; --lan answers every address (the page then works
 // from other machines, and anyone who can reach the port can use this
-// machine's network).
+// machine's network). With --lan the guests reach the internet only: not
+// this machine, its private networks or link-local (a cloud's metadata
+// service), nor TCP port 25; --allow-private lifts that (a LAN of your own).
+// Also with --lan, per client address: at most --tabs WebSockets (default
+// 4), 64 streams on each, and --rate KiB/s (default 1024, 0 none) each way
+// on their connections out; connections into a guest (ssh) are not limited.
+// Always: a WebSocket from a page of another site is refused (its Origin
+// isn't this server's), so no site can use its visitors' browsers to reach
+// this server's network; one without an Origin (no browser) is let in.
 //
 // aqui: a browser tab is on no network a LAN can see, so the guest's aqui
 // beacon and sshd are this server's. The guest's Wisp CONNECTs to the
@@ -60,7 +69,9 @@
 // connects from, so nothing is reachable. All loopback addresses are one.
 
 import dgram from "node:dgram";
+import dns from "node:dns";
 import fs from "node:fs";
+import os from "node:os";
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -71,6 +82,27 @@ import { fileURLToPath } from "node:url";
 const root = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const lan = args.includes("--lan");
+// with --lan, guests may not connect to this machine nor its private networks
+// (see "where the guests may connect"); --allow-private lets them
+const filter = lan && !args.includes("--allow-private");
+// with --lan, per client address: its pages' WebSockets (--tabs) and the
+// bandwidth of their connections out, each way (--rate KiB/s, 0: no limit)
+const numArg = (name, def) => {
+    const a = args.find((x) => x.startsWith(`--${name}=`));
+    if (a === undefined) return def;
+    const n = /^\d+$/.test(a.slice(name.length + 3)) ? Number(a.slice(name.length + 3)) : NaN;
+    if (!Number.isSafeInteger(n)) {
+        console.error(`--${name}=N: a whole number, e.g. --${name}=${def}`);
+        process.exit(2);
+    }
+    return n;
+};
+const tabsMax = numArg("tabs", 4);
+const rateKiB = numArg("rate", 1024);
+if (tabsMax < 1) {
+    console.error("--tabs=N: at least 1");
+    process.exit(2);
+}
 const port = Number(args.find((a) => /^\d+$/.test(a)) ?? 8080);
 const portsArg = /^--ports=(\d+)-(\d+)$/.exec(args.find((a) => a.startsWith("--ports")) ?? "--ports=2200-2299");
 const reachPorts = portsArg ? [Number(portsArg[1]), Number(portsArg[2])] : [];
@@ -237,6 +269,128 @@ function acceptWebSocket (req, socket, head, onMessage, onClose) {
     return ws;
 }
 
+// --- where the guests may connect ---------------------------------------------
+// With --lan anyone who reaches /wisp/ opens connections from this machine,
+// so they may not go where only this machine can: its loopback, its own
+// addresses, the private networks around it (a cloud's VPC), link-local
+// (169.254.169.254, a cloud's metadata service, which hands out the
+// machine's credentials), nor TCP port 25 (spam from this address). Names
+// are checked as they resolve, and the connection goes to the address that
+// was checked, so a second answer from DNS can't change it. Off without
+// --lan (only this machine uses it) and with --allow-private.
+
+const blocked = new net.BlockList();
+for (const [a, bits] of [
+    ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+    ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+    ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+    ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+]) blocked.addSubnet(a, bits, "ipv4");
+for (const [a, bits] of [
+    // NAT64 carries an IPv4 address, 6to4 and Teredo tunnel to one; IPv4-mapped
+    // (::ffff:0:0/96) is checked as its IPv4 address by isBlocked: as a rule
+    // here it would match every IPv4 address (BlockList maps them to it)
+    ["::", 128], ["::1", 128], ["64:ff9b::", 96], ["100::", 64],
+    ["2001::", 32], ["2001:db8::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10],
+    ["ff00::", 8],
+]) blocked.addSubnet(a, bits, "ipv6");
+// this machine's own addresses: a public one on an interface (IPv6 on a
+// cloud) reaches every service listening on it, past the cloud's firewall
+for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list ?? []) {
+        blocked.addAddress(i.address.replace(/%.*$/, ""), net.isIPv6(i.address) ? "ipv6" : "ipv4");
+    }
+}
+const BLOCKED_TCP_PORTS = new Set([25]);
+
+const isBlocked = (address) => {
+    const family = net.isIP(address);
+    if (family === 4) return blocked.check(address, "ipv4");
+    if (family !== 6) return true;
+    // the canonical form, where an IPv4-mapped address is ::ffff:hhhh:hhhh
+    const v6 = new URL(`http://[${address.replace(/%.*$/, "")}]/`).hostname.slice(1, -1);
+    const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
+    if (mapped) {
+        const [hi, lo] = [parseInt(mapped[1], 16), parseInt(mapped[2], 16)];
+        return blocked.check(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`, "ipv4");
+    }
+    return blocked.check(v6, "ipv6");
+};
+const blockedError = (what) => Object.assign(new Error(`${what}: not reachable from here`), { code: "EBLOCKED" });
+
+// dns.lookup, keeping only the addresses allowed (net.connect's lookup)
+function allowedLookup (hostname, options, callback) {
+    dns.lookup(hostname, { ...options, all: true }, (err, addrs) => {
+        if (err) return callback(err);
+        const ok = addrs.filter((a) => !isBlocked(a.address));
+        if (!ok.length) return callback(blockedError(hostname));
+        if (options.all) callback(null, ok);
+        else callback(null, ok[0].address, ok[0].family);
+    });
+}
+
+// --- the clients' limits (--lan) ----------------------------------------------
+
+const STREAMS_MAX = 64;      // open streams on one WebSocket
+
+// a token bucket of bytes: rate per second, as much again at once
+class Bucket {
+    constructor (rate) {
+        this.rate = rate;
+        this.tokens = rate;
+        this.at = Date.now();
+    }
+
+    refill () {
+        const now = Date.now();
+        this.tokens = Math.min(this.rate, this.tokens + (now - this.at) * this.rate / 1000);
+        this.at = now;
+    }
+
+    // takes n (in debt if need be): how long, in ms, before taking more
+    take (n) {
+        this.refill();
+        this.tokens -= n;
+        return this.tokens >= 0 ? 0 : Math.ceil(-this.tokens * 1000 / this.rate);
+    }
+
+    // takes n only if not in debt (a datagram: sent, or dropped)
+    allow (n) {
+        this.refill();
+        if (this.tokens < 0) return false;
+        this.tokens -= n;
+        return true;
+    }
+}
+
+// per client address (addressOf): its WebSockets and its two buckets
+const clients = new Map();
+
+function clientOf (addr) {
+    let c = clients.get(addr);
+    if (!c) {
+        c = {
+            tabs: 0,
+            up: rateKiB ? new Bucket(rateKiB * 1024) : null,     // guest -> out
+            down: rateKiB ? new Bucket(rateKiB * 1024) : null,   // out -> guest
+        };
+        clients.set(addr, c);
+    }
+    return c;
+}
+
+// a WebSocket from a page must come from a page of this server: a browser
+// sends the page's Origin and no page can change it. None: not a browser
+function sameOrigin (req) {
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    try {
+        return new URL(origin).origin === new URL(`${tls ? "https" : "http"}://${req.headers.host}`).origin;
+    } catch {
+        return false;
+    }
+}
+
 // --- Wisp v1 -----------------------------------------------------------------
 // [type u8][stream id u32 LE][payload]: CONNECT 0x01 (type u8: 1 TCP, 2 UDP;
 // port u16; host), DATA 0x02, CONTINUE 0x03 (credit u32, in packets),
@@ -254,6 +408,7 @@ function packet (type, id, payload) {
 
 function closeReason (err) {
     switch (err?.code) {
+    case "EBLOCKED": return 0x48;
     case "ECONNREFUSED": return 0x44;
     case "ETIMEDOUT": return 0x43;
     case "ENOTFOUND": case "EAI_AGAIN": case "EHOSTUNREACH": case "ENETUNREACH": return 0x42;
@@ -267,6 +422,11 @@ function serveWisp (req, socket, head) {
     // the address its page connected from: the only one it is reached from
     const guest = { addr: addressOf(socket), beacon: null, seen: 0, port: null, control: null };
     guests.add(guest);
+    // with --lan, this address's limits (shared by its WebSockets)
+    const client = lan ? clientOf(guest.addr) : null;
+    if (client) client.tabs++;
+    const up = client?.up ?? null;
+    const down = client?.down ?? null;
     const close = (id, reason) => {
         const s = streams.get(id);
         if (!s) return;
@@ -277,18 +437,52 @@ function serveWisp (req, socket, head) {
     const refuse = (id) => ws.send(packet(0x04, id, [0x44]));
 
     // a TCP stream on a socket: an outgoing connection, or one made to the
-    // guest's port (paused until now: nothing it sent is lost)
-    const bridge = (id, sock) => {
+    // guest's port (paused until now: nothing it sent is lost); out: an
+    // outgoing one, which the address's buckets slow down (--rate)
+    const bridge = (id, sock, out = false) => {
         sock.setNoDelay(true);
+        const sockUp = out ? up : null;
+        const sockDown = out ? down : null;
+        let resume = null;
+        // limited: the data waits here for the bucket, and the credit the
+        // guest gets is the room left (Wisp's flow control); one that sends
+        // past it is closed (0x49), so the wait is the server's, not the guest's
+        let queued = 0;
+        let tail = Promise.resolve();
+        const sleepUntil = (at) => new Promise((r) => setTimeout(r, Math.max(0, at - Date.now())));
+        const written = (data) => new Promise((r) => (sock.write(data) ? r() : sock.once("drain", r)));
         streams.set(id, {
             write: (data) => {
-                // give the credit back once the data is on its way
-                if (sock.write(data)) ws.send(packet(0x03, id, u32(CREDIT)));
-                else sock.once("drain", () => ws.send(packet(0x03, id, u32(CREDIT))));
+                if (!sockUp) {
+                    // give the credit back once the data is on its way
+                    if (sock.write(data)) ws.send(packet(0x03, id, u32(CREDIT)));
+                    else sock.once("drain", () => ws.send(packet(0x03, id, u32(CREDIT))));
+                    return;
+                }
+                if (++queued > CREDIT) {
+                    close(id, 0x49);
+                    return;
+                }
+                const at = Date.now() + sockUp.take(data.length);
+                tail = tail.then(() => sleepUntil(at)).then(() => written(data)).then(() => {
+                    queued--;
+                    if (streams.has(id)) ws.send(packet(0x03, id, u32(CREDIT - queued)));
+                });
             },
-            end: () => sock.destroy(),
+            end: () => {
+                clearTimeout(resume);
+                sock.destroy();
+            },
         });
-        sock.on("data", (d) => ws.send(packet(0x02, id, d)));
+        sock.on("data", (d) => {
+            ws.send(packet(0x02, id, d));
+            const wait = sockDown ? sockDown.take(d.length) : 0;
+            if (wait) {
+                sock.pause();
+                clearTimeout(resume);
+                resume = setTimeout(() => sock.resume(), wait);
+            }
+        });
         sock.on("error", (err) => close(id, closeReason(err)));
         sock.on("close", () => close(id, 0x02));
         sock.resume();
@@ -370,18 +564,44 @@ function serveWisp (req, socket, head) {
             const host = m.subarray(8).toString();
             if (streams.has(id)) {
                 refuse(id);
+            } else if (client && streams.size >= STREAMS_MAX) {
+                ws.send(packet(0x04, id, [0x49]));
             } else if (host.toLowerCase().replace(/\.$/, "") === AQUI_HOST) {
                 aqui(id, kind, port);
+            } else if (filter && (
+                (net.isIP(host) && isBlocked(host)) ||
+                (kind === 0x01 && BLOCKED_TCP_PORTS.has(port)))) {
+                console.log(`wisp: blocked ${kind === 0x01 ? "TCP" : "UDP"} ${host} port ${port}`);
+                ws.send(packet(0x04, id, [0x48]));
             } else if (kind === 0x01) {
-                bridge(id, net.connect({ host, port }));
+                // a name: allowedLookup checks what it resolves to
+                bridge(id, net.connect(filter ? { host, port, lookup: allowedLookup } : { host, port }), true);
             } else if (kind === 0x02) {
+                // a name is resolved (and checked) once: datagrams sent
+                // before that are dropped, as UDP may
+                let to = net.isIP(host) || !filter ? host : null;
                 const udp = dgram.createSocket(net.isIPv6(host) ? "udp6" : "udp4");
-                udp.on("message", (d) => ws.send(packet(0x02, id, d)));
+                // over the bucket (--rate) a datagram is dropped
+                udp.on("message", (d) => {
+                    if (!down || down.allow(d.length)) ws.send(packet(0x02, id, d));
+                });
                 udp.on("error", (err) => close(id, closeReason(err)));
                 streams.set(id, {
-                    write: (data) => udp.send(data, port, host),
+                    write: (data) => {
+                        if (to && (!up || up.allow(data.length))) udp.send(data, port, to);
+                    },
                     end: () => { try { udp.close(); } catch {} },
                 });
+                if (!to) {
+                    allowedLookup(host, { family: 4 }, (err, address) => {
+                        if (err) {
+                            if (err.code === "EBLOCKED") console.log(`wisp: blocked UDP ${host} port ${port}`);
+                            close(id, closeReason(err));
+                        } else {
+                            to = address;
+                        }
+                    });
+                }
             } else {
                 ws.send(packet(0x04, id, [0x41]));
             }
@@ -396,6 +616,14 @@ function serveWisp (req, socket, head) {
         for (const s of streams.values()) s.end();
         streams.clear();
         guests.delete(guest);
+        if (client && --client.tabs === 0) {
+            // forgotten once its buckets are full again, so closing and
+            // opening a WebSocket doesn't clear a debt
+            const idle = Math.max(client.up?.take(0) ?? 0, client.down?.take(0) ?? 0) + 1000;
+            setTimeout(() => {
+                if (client.tabs === 0 && clients.get(guest.addr) === client) clients.delete(guest.addr);
+            }, idle);
+        }
     });
     ws.send(packet(0x03, 0, u32(CREDIT)));
 }
@@ -512,6 +740,16 @@ server.on("upgrade", (req, socket, head) => {
     }
     if ((req.url ?? "").split("?")[0] === "/wisp/" &&
         (req.headers.upgrade ?? "").toLowerCase() === "websocket") {
+        if (!sameOrigin(req)) {
+            console.log(`wisp: refused ${socket.remoteAddress}, a page of ${req.headers.origin}`);
+            socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        if (lan && clientOf(addressOf(socket)).tabs >= tabsMax) {
+            console.log(`wisp: refused ${socket.remoteAddress}, already ${tabsMax} (--tabs)`);
+            socket.end("HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n");
+            return;
+        }
         serveWisp(req, socket, head);
     } else {
         socket.destroy();
@@ -523,4 +761,7 @@ server.listen(port, () => {
     console.log(`the guests: ${scheme}://localhost:${port}/aqui, their sshd on ports ${reachPorts.join("-")}`);
     if (!tls && lan) console.log("no --cert/--key: other machines get plain HTTP: one CPU, and the data disk only in memory (lost with the tab)");
     if (lan) console.log("--lan: listening on every interface; anyone who can reach this port can use this machine's network through /wisp/");
+    if (filter) console.log("--lan: /wisp/ reaches the internet only (not this machine, private networks, link-local, TCP 25); --allow-private lifts that");
+    else if (lan) console.log("--allow-private: /wisp/ reaches this machine and its private networks too");
+    if (lan) console.log(`--lan: per address at most ${tabsMax} WebSockets (--tabs), ${STREAMS_MAX} streams on each, ${rateKiB ? `${rateKiB} KiB/s each way out` : "no bandwidth limit"} (--rate)`);
 });
